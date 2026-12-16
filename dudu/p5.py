@@ -62,7 +62,7 @@ def filtered(desired, held, prices, nav, band, budget):
 
 def run(bank, active, adv, benchmark, ranks, history, cycle=10, band=0., depth=5,
         mode="fixed", protect=True, offset=0, *, initial=1e9, schedule=None, confirmation=1,
-        trade_rules=None):
+        trade_rules=None, allocator=None):
     p = bank.panel
     HoldoutLock().verify_date(p.dates.max())
     start = 459
@@ -99,7 +99,10 @@ def run(bank, active, adv, benchmark, ranks, history, cycle=10, band=0., depth=5
             state,budget,_,_ = exposure(POLICIES["Combined"],benchmark[:t],nav)
             if protect:
                 budget = min(budget,cushion_limit(nav))
-            weights = advisor_weights({s:v[start:t] for s,v in history.items()},True)
+            if allocator is None:
+                weights = advisor_weights({s:v[start:t] for s,v in history.items()},True)
+            else:
+                weights = allocator({s:v[:t] for s,v in history.items()}, benchmark[:t])
             targets = {}
             for a,w in weights.items():
                 previous = [s for s in prior.get(a,[]) if s in held]
