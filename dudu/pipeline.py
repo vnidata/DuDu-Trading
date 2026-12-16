@@ -22,6 +22,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
+from .execution.holdout import HoldoutLock
 from .backtest import run_panel, run_symbol_window, simulate_portfolio
 from .config import (
     BENCHMARK_SYMBOL,
@@ -58,12 +59,41 @@ def build_bank(
     adv_window: int = 20,
     refresh: bool = False,
     sleep_between: float = 0.0,
+    offline: bool = False,
 ) -> tuple[FeatureBank, dict[str, Any]]:
     """Tải dữ liệu, dựng PricePanel và FeatureBank."""
     t0 = time.time()
     policy = CachePolicy(refresh=refresh, sleep_between=sleep_between)
-    data = load_many(symbols, start=start, end=end, policy=policy)
-    bench = load_benchmark(benchmark, start="2016-01-01", end=end, policy=policy)
+    lock = HoldoutLock()
+    cutoff = pd.Timestamp(end) if end is not None else lock.holdout_start - pd.Timedelta(days=1)
+    lock.verify_date(cutoff)
+    lock.verify_date(start)
+    if pd.Timestamp(start) > cutoff:
+        raise ValueError("Ngày bắt đầu sau ngày kết thúc")
+
+    # Cache dùng chung với snapshot. Chỉ cắt bản trong bộ nhớ trước khi tính chỉ báo.
+    def restrict(frame: pd.DataFrame) -> pd.DataFrame:
+        subset = frame.loc[frame["time"] <= cutoff].reset_index(drop=True)
+        if not subset.empty:
+            lock.verify_date(subset["time"].max())
+        return subset
+
+    if offline:
+        from .data import _cache_path, read_gzip_csv
+
+        def cached(symbol, since):
+            frame = read_gzip_csv(_cache_path(symbol, since))
+            frame["time"] = pd.to_datetime(frame["time"])
+            return frame.loc[frame["time"] >= pd.Timestamp(since)]
+
+        raw = {sym: cached(sym, start) for sym in symbols}
+        bench = restrict(cached(benchmark, "2016-01-01"))
+    else:
+        raw = load_many(symbols, start=start, end=None, policy=policy)
+        bench = restrict(load_benchmark(benchmark, start="2016-01-01", end=None, policy=policy))
+    data = {sym: part for sym, frame in raw.items() if not (part := restrict(frame)).empty}
+    if not data or bench.empty:
+        raise ValueError("Thiếu dữ liệu nghiên cứu trước mốc holdout")
     panel = PricePanel(data)
     close_bench = bench.set_index("time")["close"].reindex(panel.dates).ffill().to_numpy()
     regime_1d = build_market_regime(close_bench, market_sma)
@@ -282,6 +312,7 @@ def run_per_symbol_ga(
     n_jobs: int = 10,
     symbols: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    HoldoutLock().verify_date(bank.panel.dates.max())
     """GA riêng cho từng mã: tối ưu trên 70% đầu, kiểm định trên 30% cuối."""
     space = space or ParamSpace()
     ga_cfg = ga_cfg or GAConfig()
@@ -342,6 +373,7 @@ def run_basket_ga(
     split: float = 0.7,
     symbols: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    HoldoutLock().verify_date(bank.panel.dates.max())
     space = space or ParamSpace()
     ga_cfg = ga_cfg or GAConfig()
     syms = list(symbols or bank.panel.symbols)
@@ -436,6 +468,7 @@ def run_walkforward(
     n_jobs: int = 10,
     symbols: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    HoldoutLock().verify_date(bank.panel.dates.max())
     wf_cfg = wf_cfg or WalkForwardConfig()
     syms = list(symbols or bank.panel.symbols)
     log.info("Walk-forward: %d mã, train %d phiên, test %d phiên", len(syms), wf_cfg.train_sessions, wf_cfg.test_sessions)
@@ -453,6 +486,7 @@ def parameter_heatmap(
     atr_period: int = 20,
     symbols: Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
+    HoldoutLock().verify_date(bank.panel.dates.max())
     syms = list(symbols or bank.panel.symbols)
     n = bank.n_dates()
     cut = int(n * split)

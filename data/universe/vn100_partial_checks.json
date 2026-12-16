@@ -1,0 +1,50 @@
+[
+  {
+    "date": "2024-07-31",
+    "source": "https://static2.vietstock.vn/vietstock/2024/8/12/20240812_form_factsheet_mcindices_vn_t08_2024_1.pdf",
+    "VN30": [
+      "FPT",
+      "TCB",
+      "ACB",
+      "HPG",
+      "VPB",
+      "MWG",
+      "MBB",
+      "VNM",
+      "HDB",
+      "VCB"
+    ],
+    "VNMidcap": [
+      "LPB",
+      "EIB"
+    ]
+  },
+  {
+    "date": "2024-11-29",
+    "source": "https://file.fpts.com.vn/FileStore2/File/2024/12/18/20241218_Form_Factsheet_MCIndices_VN_T12_2024.pdf",
+    "VN30": [
+      "FPT",
+      "TCB",
+      "ACB",
+      "HPG",
+      "VPB",
+      "MWG",
+      "MBB",
+      "STB",
+      "VHM",
+      "VCB"
+    ],
+    "VNMidcap": [
+      "LPB",
+      "EIB",
+      "MSB",
+      "PNJ",
+      "DGC",
+      "GMD",
+      "KDH",
+      "KBC",
+      "VND",
+      "OCB"
+    ]
+  }
+]
