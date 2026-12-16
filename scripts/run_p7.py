@@ -29,8 +29,11 @@ def table(path,rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--p8", action="store_true", help="Isolate pool size and breadth effects")
+    parser.add_argument("--p9", action="store_true", help="Compare P9 entry, retention and exit rules")
     args = parser.parse_args()
-    p2,p5,p6,out=[RESULTS_DIR/(s+"_20241231") for s in ("p2","p5","p6","p8" if args.p8 else "p7")]
+    if args.p9 and args.p8:
+        parser.error("Choose a single experiment")
+    p2,p5,p6,out=[RESULTS_DIR/(s+"_20241231") for s in ("p2","p5","p6","p9" if args.p9 else "p8" if args.p8 else "p7")]
     out.mkdir(exist_ok=True)
     src=DATA_DIR/"universe/listing_episodes.json"
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -71,6 +74,13 @@ def main():
             "W45": configs["W45"],
             "W55": configs["W55"],
         }
+    if args.p9:
+        from dudu.p9 import P9Rules, rising_market
+        files.append(DATA_DIR.parent/"dudu/p9.py")
+        rising = rising_market(bench)
+        configs = {"W" + "".join(c for c, on in zip("BHS", flags) if on): flags
+                   for flags in product((False, True), repeat=3)}
+    attribution = []
     annual = []
     table(out/"breadth.csv",[dict(signal=dates[i],execution=dates[i+1],
         eligible=int(sig.pool_size[i]),above_ma50=int(sig.above[i]),breadth=sig.breadth[i],
@@ -81,8 +91,14 @@ def main():
                 continue
             parts=[]
             for phase in range(10):
-                rules=TradingRules(sig,settings)
-                result=run(bank,active,adv,bench,ranks,history,cycle=10,band=.01,depth=5,
+                depth = 5
+                if args.p9:
+                    buy, hold, sell = settings
+                    rules = P9Rules(sig, rising, buy, sell)
+                    depth = 10 if hold else 5
+                else:
+                    rules=TradingRules(sig,settings)
+                result=run(bank,active,adv,bench,ranks,history,cycle=10,band=.01,depth=depth,
                            mode=mode,protect=True,offset=phase,initial=2e8,trade_rules=rules)
                 verify(p,result,lookup,initial=2e8)
                 if mode=="impact" and label=="P6":
@@ -97,7 +113,11 @@ def main():
             for i in range(2):
                 group=parts[i::2]
                 r=breakdown(p,group,bench)
-                if args.p8:
+                if args.p9:
+                    for period, data in r["periods"].items():
+                        attribution.append(dict(mode=mode, variant=label, phase=i, period=period,
+                            **{k:data[k] for k in ("net","gross","cost","market","residual","exposure")}))
+                if args.p8 or args.p9:
                     nav = np.asarray(r["nav"])
                     years = np.array([int(d[:4]) for d in dates[459:]])
                     for year in (2022, 2023, 2024):
@@ -107,7 +127,7 @@ def main():
                                            net_return=path[-1]/path[0]-1,
                                            max_dd=(path/np.maximum.accumulate(path)-1).min()))
                 records=[item for j,part in enumerate(group) for item in positions(part["orders"],p,i+j*2)]
-                if mode=="impact" and label in ("P6","W","TW"):
+                if mode=="impact" and label in ("P6","W","TW","WBHS"):
                     for record in records:
                         day=lookup[record["entry"]]-1
                         record.update(signal=dates[day],breadth=sig.breadth[day])
@@ -122,8 +142,10 @@ def main():
                 output[key]=r
                 write_json_gz(dict(trades=records,orders=[v["orders"] for v in group]),out/"runs"/(key+".json.gz"))
             print(mode,label,round(np.mean([v["cagr"] for v in rows[-2:]])*100,2),flush=True)
-    if args.p8:
+    if args.p8 or args.p9:
         table(out/"annual.csv",annual)
+    if args.p9:
+        table(out/"attribution.csv", attribution)
     table(out/"summary.csv",rows)
     table(out/"sleeves.csv",stats)
     write_json_gz(dict(dates=dates[459:],results=output),out/"results.json.gz")
