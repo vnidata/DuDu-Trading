@@ -26,17 +26,7 @@ def table(path,rows):
         writer.writerows(rows)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--p8", action="store_true", help="Isolate pool size and breadth effects")
-    parser.add_argument("--p9", action="store_true", help="Compare P9 entry, retention and exit rules")
-    parser.add_argument("--p10", action="store_true", help="Test strength, confirmation and recovery")
-    parser.add_argument("--p11", action="store_true", help="Test winner scaling, retention and consensus")
-    args = parser.parse_args()
-    if sum((args.p8, args.p9, args.p10, args.p11)) > 1:
-        parser.error("Choose a single experiment")
-    p2,p5,p6,out=[RESULTS_DIR/(s+"_20241231") for s in ("p2","p5","p6","p11" if args.p11 else "p10" if args.p10 else "p9" if args.p9 else "p8" if args.p8 else "p7")]
-    out.mkdir(exist_ok=True)
+def inputs(p2, p5, p6):
     src=DATA_DIR/"universe/listing_episodes.json"
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     for name,h in load(p2/"inputs.json").items():
@@ -58,6 +48,22 @@ def main():
     ranks={int(k):v for k,v in load(p5/"ranks.json.gz").items()}
     bench=meta.pop("bench_close")
     lookup={d:i for i,d in enumerate(dates)}
+    return files, bank, p, active, adv, sig, dates, history, ranks, bench, lookup
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--p8", action="store_true", help="Isolate pool size and breadth effects")
+    parser.add_argument("--p9", action="store_true", help="Compare P9 entry, retention and exit rules")
+    parser.add_argument("--p10", action="store_true", help="Test strength, confirmation and recovery")
+    parser.add_argument("--p11", action="store_true", help="Test winner scaling, retention and consensus")
+    args = parser.parse_args()
+    if sum((args.p8, args.p9, args.p10, args.p11)) > 1:
+        parser.error("Choose a single experiment")
+    p2,p5,p6,out=[RESULTS_DIR/(s+"_20241231") for s in ("p2","p5","p6","p11" if args.p11 else "p10" if args.p10 else "p9" if args.p9 else "p8" if args.p8 else "p7")]
+    out.mkdir(exist_ok=True)
+    digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+    files,bank,p,active,adv,sig,dates,history,ranks,bench,lookup = inputs(p2,p5,p6)
     files.extend([Path(__file__),Path(__file__).with_name("run_p5.py")])
     files.extend((DATA_DIR.parent/"dudu").glob("p[234567].py"))
     rows,stats,output=[],[],{}
