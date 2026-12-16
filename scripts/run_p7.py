@@ -31,10 +31,11 @@ def main():
     parser.add_argument("--p8", action="store_true", help="Isolate pool size and breadth effects")
     parser.add_argument("--p9", action="store_true", help="Compare P9 entry, retention and exit rules")
     parser.add_argument("--p10", action="store_true", help="Test strength, confirmation and recovery")
+    parser.add_argument("--p11", action="store_true", help="Test winner scaling, retention and consensus")
     args = parser.parse_args()
-    if sum((args.p8, args.p9, args.p10)) > 1:
+    if sum((args.p8, args.p9, args.p10, args.p11)) > 1:
         parser.error("Choose a single experiment")
-    p2,p5,p6,out=[RESULTS_DIR/(s+"_20241231") for s in ("p2","p5","p6","p10" if args.p10 else "p9" if args.p9 else "p8" if args.p8 else "p7")]
+    p2,p5,p6,out=[RESULTS_DIR/(s+"_20241231") for s in ("p2","p5","p6","p11" if args.p11 else "p10" if args.p10 else "p9" if args.p9 else "p8" if args.p8 else "p7")]
     out.mkdir(exist_ok=True)
     src=DATA_DIR/"universe/listing_episodes.json"
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -75,19 +76,25 @@ def main():
             "W45": configs["W45"],
             "W55": configs["W55"],
         }
-    if args.p9 or args.p10:
+    if args.p9 or args.p10 or args.p11:
         from dudu.p9 import P9Rules, rising_market
         files.append(DATA_DIR.parent/"dudu/p9.py")
         rising = rising_market(bench)
         configs = {"W" + "".join(c for c, on in zip("BHS", flags) if on): flags
                    for flags in product((False, True), repeat=3)}
-    if args.p10:
+    if args.p10 or args.p11:
         from dudu.p10 import P10Rules, strength, recovery
         files.append(DATA_DIR.parent/"dudu/p10.py")
         strong = strength(p, bench)
         rebound = recovery(sig, bench) & ~rising
         configs = {"WBHS" + "".join(c for c, on in zip("QCR", flags) if on): flags
                    for flags in product((False, True), repeat=3)}
+    if args.p11:
+        from dudu.p11 import P11Rules
+        files.append(DATA_DIR.parent/"dudu/p11.py")
+        configs = {"QC" + "".join(c for c, on in zip("AHT", flags) if on): flags
+                   for flags in product((False, True), repeat=3)}
+        configs["QCTN"] = (False, False, True, True)
     attribution = []
     annual = []
     table(out/"breadth.csv",[dict(signal=dates[i],execution=dates[i+1],
@@ -101,7 +108,10 @@ def main():
             for phase in range(10):
                 depth = 5
                 confirmation = 1
-                if args.p10:
+                if args.p11:
+                    depth, confirmation = 10, 2
+                    rules = P11Rules(sig, rising, strong, *settings)
+                elif args.p10:
                     quality, confirm, recover = settings
                     depth = 10
                     confirmation = 2 if confirm else 1
@@ -131,11 +141,11 @@ def main():
             for i in range(2):
                 group=parts[i::2]
                 r=breakdown(p,group,bench)
-                if args.p9 or args.p10:
+                if args.p9 or args.p10 or args.p11:
                     for period, data in r["periods"].items():
                         attribution.append(dict(mode=mode, variant=label, phase=i, period=period,
                             **{k:data[k] for k in ("net","gross","cost","market","residual","exposure")}))
-                if args.p8 or args.p9 or args.p10:
+                if args.p8 or args.p9 or args.p10 or args.p11:
                     nav = np.asarray(r["nav"])
                     years = np.array([int(d[:4]) for d in dates[459:]])
                     for year in (2022, 2023, 2024):
@@ -163,9 +173,9 @@ def main():
                 output[key]=r
                 write_json_gz(dict(trades=records,orders=[v["orders"] for v in group]),out/"runs"/(key+".json.gz"))
             print(mode,label,round(np.mean([v["cagr"] for v in rows[-2:]])*100,2),flush=True)
-    if args.p8 or args.p9 or args.p10:
+    if args.p8 or args.p9 or args.p10 or args.p11:
         table(out/"annual.csv",annual)
-    if args.p9 or args.p10:
+    if args.p9 or args.p10 or args.p11:
         table(out/"attribution.csv", attribution)
     table(out/"summary.csv",rows)
     table(out/"sleeves.csv",stats)
