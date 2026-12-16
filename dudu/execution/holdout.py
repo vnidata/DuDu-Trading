@@ -25,11 +25,13 @@ class HoldoutLock:
     def verify_date(self, target_date: str | pd.Timestamp) -> bool:
         """Kiểm tra ngày. Ném lỗi PermissionError nếu vi phạm vùng Holdout."""
         t = pd.Timestamp(target_date)
+        if pd.isna(t):
+            raise ValueError("Ngày kiểm định không hợp lệ")
         if not self.is_unlocked and t >= self.holdout_start:
             raise PermissionError(
                 f"[HOLDOUT VIOLATION] Cố tình truy cập dữ liệu vùng Holdout "
                 f"({t.strftime('%Y-%m-%d')} >= {self.holdout_start.strftime('%Y-%m-%d')}) "
-                f"mà không có quyền mở khóa (--unlock-holdout). "
+                f"trong pipeline nghiên cứu. "
                 f"Khóa an toàn chống p-hacking cấp mã nguồn đang được kích hoạt."
             )
         return True
