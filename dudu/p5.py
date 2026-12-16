@@ -114,6 +114,8 @@ def run(bank, active, adv, benchmark, ranks, history, cycle=10, band=0., depth=5
                     ):
                         continue
                     targets[s] = targets.get(s,0.)+budget*w/len(picks)
+            if hasattr(trade_rules, "allocate"):
+                targets = trade_rules.allocate(i, targets, budget, ranks[i])
             prices = {s:p.close[i,idx[s]] for s in targets}
             desired = {s:int(min(nav[-1]*min(w,.2),adv[i,idx[s]]*.03)/prices[s]/100)*100
                        for s,w in targets.items()}
