@@ -2,7 +2,11 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="DuDu Trading" />
+<meta name="theme-color" content="#0b0f14" id="themeColorMeta" />
 <title>DuDu-Trading — Donchian Breakout + Genetic Algorithm cho thị trường Việt Nam</title>
 <meta name="description" content="Bảng điều khiển định lượng: chiến lược Donchian Breakout (Turtle System 2) tối ưu bằng thuật toán di truyền trên rổ VN100, dữ liệu vnstock, xử lý đặc thù biên độ ±7%, T+2.5 và cấm bán khống." />
 <link rel="stylesheet" href="assets/styles.css" />
@@ -24,7 +28,8 @@
         <span id="liveStatusText">Live</span>
         <b id="liveCountdown">05:00</b>
       </span>
-      <button id="btnManualRefresh" class="btn-refresh" title="Làm mới dữ liệu ngay">🔄</button>
+      <button id="btnThemeToggle" class="btn-icon" title="Chuyển chế độ sáng / tối" aria-label="Chuyển chế độ sáng tối">☀️</button>
+      <button id="btnManualRefresh" class="btn-refresh" title="Làm mới dữ liệu ngay" aria-label="Làm mới dữ liệu">🔄</button>
       <span><b>Dữ liệu</b> <span id="metaSource">VNDirect · DChart</span></span>
       <span><b>Universe</b> <span id="metaUniverse">—</span></span>
       <span><b>Kỳ</b> <span id="metaRange">—</span></span>
@@ -33,15 +38,16 @@
   </div>
   <nav class="tabs" id="tabs">
     <button data-tab="overview" class="active">Tổng quan</button>
-    <button data-tab="recommendations">🎯 Khuyến nghị Thực chiến</button>
+    <button data-tab="recommendations">🎯 Cơ hội</button>
+    <button data-tab="diagnosis">🏥 Chẩn đoán</button>
+    <button data-tab="portfolio">Danh mục</button>
     <button data-tab="advisors">Hội đồng AI</button>
-    <button data-tab="trades">Sổ lệnh thực chiến</button>
+    <button data-tab="trades">Sổ lệnh mô phỏng</button>
     <button data-tab="symbols">Kết quả theo mã</button>
     <button data-tab="ga">Tối ưu GA</button>
     <button data-tab="walkforward">Walk-forward</button>
-    <button data-tab="portfolio">Danh mục</button>
     <button data-tab="constraints">Đặc thù Việt Nam</button>
-    <button data-tab="method">Phương pháp &amp; Rủi ro</button>
+    <button data-tab="method">Phương pháp &amp; P2–P13</button>
   </nav>
 </header>
 
@@ -52,6 +58,14 @@
   </div>
 
   <div id="app" style="display:none">
+
+    <!-- Thanh phân biệt nguồn dữ liệu & trạng thái HoldoutLock -->
+    <div class="origin-bar" id="dataOriginBar">
+      <span class="origin-pill real">● Dữ liệu thực tế (HOSE)</span>
+      <span class="origin-pill sim">● Mô phỏng (V-DBO / Backtest)</span>
+      <span class="origin-pill research">● Nghiên cứu P2–P13 · HoldoutLock ≥ 2025-01-01</span>
+      <span class="origin-meta" id="originFreshness">—</span>
+    </div>
 
     <!-- ================= TỔNG QUAN ================= -->
     <section class="tab active" id="tab-overview">
@@ -106,8 +120,16 @@
         </div>
       </div>
 
-      <h2>Tóm tắt điều hành</h2>
+      <h2>Tóm tắt điều hành <span class="origin-pill research inline">Nghiên cứu ≤ 2024</span></h2>
       <div class="grid c4" id="kpiRow"></div>
+
+      <div class="card" style="margin-top:14px" id="phaseSummaryCard">
+        <div class="card-head-row">
+          <h3 style="margin:0">Phân loại pha cổ phiếu trong phiên (VN100)</h3>
+          <span class="origin-pill real inline">Thực tế</span>
+        </div>
+        <div class="phase-grid" id="phaseSummaryGrid"></div>
+      </div>
 
       <h2>Đường vốn danh mục so với chỉ số tham chiếu</h2>
       <div class="card">
@@ -393,6 +415,38 @@
 
       <h2>Giới hạn phương pháp luận</h2>
       <div id="methodLimits"></div>
+
+      <h2>Tổng hợp kết quả nghiên cứu P2–P13 <span class="origin-pill research inline">HoldoutLock ≥ 01/01/2025</span></h2>
+      <div class="card">
+        <p class="note" style="margin-top:0">Mọi kết quả P2–P13 dưới đây chỉ dùng dữ liệu đến hết 31/12/2024 (rổ proxy 108 mã) để tránh rò rỉ tương lai. Vùng Holdout từ 01/01/2025 được khóa cấp mã nguồn.</p>
+        <div class="mobile-scroll-hint">👈 Vuốt ngang để xem đủ cột 👉</div>
+        <div class="table-scroll sm">
+          <table class="data" id="researchP2P13Table">
+            <thead>
+              <tr><th>Giai đoạn</th><th>Nội dung</th><th>CAGR</th><th>MaxDD</th><th>Trạng thái</th><th>Ghi chú chính</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CHẨN ĐOÁN CỔ PHIẾU 360 ĐỘ ================= -->
+    <section class="tab" id="tab-diagnosis">
+      <div class="session-header-row">
+        <h2>🏥 Chẩn đoán Cổ phiếu 360° <span class="origin-pill real inline">Thực tế + 7 AI</span></h2>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="diag-search-row">
+          <input type="search" id="diagPageInput" class="search-input" placeholder="Nhập mã CP (VD: FPT, HPG, VCB, SSI)…" list="diagSymbolList" autocomplete="off" />
+          <datalist id="diagSymbolList"></datalist>
+          <button id="diagPageBtn" class="btn-pill active" type="button">Chẩn đoán</button>
+        </div>
+        <div class="btn-filter-group" id="diagQuickPicks" style="margin-top:10px"></div>
+      </div>
+      <div id="diagPageResult">
+        <div class="card"><p class="note" style="margin:0">Chọn hoặc nhập một mã cổ phiếu để xem xu hướng, sức mạnh tương đối (RS), thanh khoản, pha giá và đánh giá của đủ 7 cố vấn AI.</p></div>
+      </div>
     </section>
 
     <!-- ================= KHUYẾN NGHỊ THỰC CHIẾN ================= -->
@@ -531,8 +585,8 @@
 
     <!-- ================= SỔ LỆNH THỰC CHIẾN ================= -->
     <section class="tab" id="tab-trades">
-      <h2>Sổ lệnh Thực chiến &amp; Hiệu suất Giao dịch (2025 – Nay)</h2>
-      <p class="note">Dữ liệu ghi nhận từ hệ thống giao dịch Swing định lượng V-DBO trên sàn HOSE (NAV gốc 1.0 tỷ VND).</p>
+      <h2>Mô phỏng V-DBO 30/15 · 01/01/2025 – 12/10/2026</h2>
+      <p class="note">Sổ gốc ngày 12/10/2026, vốn giả định 1 tỷ đồng. Lãi/lỗ gồm cả vị thế mở tại ngày kết thúc. Hai lệnh MCH và BVB vẫn áp dụng chiết khấu thanh lý đang được rà soát.</p>
       
       <div class="grid c4" id="tradesKpiGrid"></div>
 
@@ -620,9 +674,33 @@
 
 <footer>
   <div id="footerText">
-    DuDu-Trading · mã nguồn mở trên GitHub · dữ liệu Vnstock 5.x (vnstocks.com/download) · không phải khuyến nghị đầu tư.
+    DuDu-Trading · mã nguồn mở trên GitHub · dữ liệu Vnstock / VNDirect · không phải khuyến nghị đầu tư.
   </div>
 </footer>
+
+<!-- Thanh điều hướng dưới màn hình tối ưu cho iPhone -->
+<nav class="bottom-nav" id="bottomNav" aria-label="Điều hướng chính">
+  <button type="button" data-tab="overview" class="active">
+    <span class="bn-icon">📊</span>
+    <span class="bn-label">Tổng quan</span>
+  </button>
+  <button type="button" data-tab="recommendations">
+    <span class="bn-icon">🎯</span>
+    <span class="bn-label">Cơ hội</span>
+  </button>
+  <button type="button" data-tab="diagnosis">
+    <span class="bn-icon">🏥</span>
+    <span class="bn-label">Chẩn đoán</span>
+  </button>
+  <button type="button" data-tab="portfolio">
+    <span class="bn-icon">💼</span>
+    <span class="bn-label">Danh mục</span>
+  </button>
+  <button type="button" data-tab="advisors">
+    <span class="bn-icon">🤖</span>
+    <span class="bn-label">Hội đồng AI</span>
+  </button>
+</nav>
 
 </body>
 </html>

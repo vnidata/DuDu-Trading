@@ -1,77 +1,52 @@
 # DuDu-Trading
 
-**Nền Tảng Giao Dịch & Quản Lý Danh Mục Định Lượng Toàn Diện (Unified Quantitative Platform)**  
-*Tích hợp tinh hoa định chế từ `VN-SWING` & Hội đồng đa chuyên gia tự tiến hóa từ `vn-stock-ai-advisors`*
+DuDu-Trading nghiên cứu chiến lược định lượng trên cổ phiếu Việt Nam, tạo tín hiệu theo phiên và mô phỏng danh mục. Có ba luồng chạy độc lập. Hãy chọn đúng luồng trước khi đọc kết quả.
 
----
+| Mục đích | Điểm bắt đầu | Dữ liệu và đầu ra |
+|---|---|---|
+| Theo dõi thị trường | [Snapshot](scripts/snapshot.py) và [lịch cập nhật](.github/workflows/update-data.yml) | Dữ liệu mới nhất, kể cả nến chưa chốt. Xem `site/data/snapshot.json` và thời điểm cập nhật. |
+| Kiểm định Donchian | [Pipeline](scripts/run_research.py), [phương pháp](METHODOLOGY.md), [báo cáo chuẩn](BASELINE_20241231.md) | Dùng dữ liệu đến hết 31/12/2024. GA, kiểm định ngoài mẫu và walk-forward đều nằm trong giai đoạn này. |
+| Xem sổ lệnh V-DBO 30/15 | [Sổ gốc](data/trade_history_2025_2026.json) và [đối soát](STRATEGY_RESEARCH_DOSSIER.md#L159) | Mô phỏng 01/01/2025–12/10/2026. Tổng +123.607.145 đồng gồm lãi thả nổi. Cách xử lý MCH và BVB còn cần xác minh. |
 
-### 🌟 Hệ Thống Hợp Nhất 3 Trụ Cột Định Lượng
+## 0. Phạm vi kết quả
 
-Dự án `DuDu-Trading` đã tích hợp toàn diện hai nền tảng định lượng:
-1. **Từ `VN-SWING`:**
-   - Quy chuẩn khớp lệnh định chế HOSE: Chu kỳ T+2.5, biên độ trần/sàn ±7%, chuỗi sàn, chiết khấu hủy niêm yết, trượt giá theo thanh khoản ADTV 60 phiên.
-   - Cơ chế bảo vệ phân vùng Holdout cấp mã nguồn (`HoldoutLock`: từ 2025-01-01 trở đi) chống rò rỉ dữ liệu và tối ưu quá mức (*p-hacking*).
-   - Sổ lệnh thực chiến Forward-test 2025–2026: **110 lệnh** (107 đã chốt, 3 đang mở), Tỷ lệ thắng 29.91%, Profit Factor 1.10, Lãi ròng thực tế **+123,607,145 VND** (+12.36% NAV ban đầu 1 tỷ).
-   - Chu kỳ cập nhật dữ liệu Realtime 5 phút/lần chuẩn hóa múi giờ Việt Nam `Asia/Ho_Chi_Minh` (UTC+7).
+[Báo cáo chuẩn đến 31/12/2024](BASELINE_20241231.md) ghi nhận CAGR toàn kỳ 5,43% cho Donchian 55/20, 1,49% cho GA theo rổ. VN-Index thiếu 410 phiên đầu nên không so sánh trực tiếp CAGR toàn kỳ. Chỉ 624/2.976 lượt walk-forward có giao dịch. Dashboard có thể vẫn hiển thị lần chạy cũ. Kiểm tra kỳ dữ liệu trên trang trước khi đối chiếu. Kết quả của Donchian chỉ áp dụng cho cấu hình đã chạy. Sổ V-DBO và tín hiệu hội đồng là hai nguồn riêng.
 
-2. **Từ `vn-stock-ai-advisors`:**
-   - **Hội đồng 6 Chuyên gia AI (`dudu/advisors/`):**
-     - `ActiveAdvisor` (Chủ Động - 2W, Rank Ladder, Động Lượng)
-     - `HarmonyAdvisor` (Nhịp Nhàng - 1M, Equal Weight, Xu Hướng)
-     - `PersistentAdvisor` (Bền Bỉ - 3M, Risk Parity, Thấp Biến Động)
-     - `CanslimAdvisor` (CANSLIM VSA, Bùng nổ khối lượng)
-     - `MeanReversionAdvisor` (Đảo chiều thống kê RSI quá bán)
-     - `TurtleAdvisor` (Turtle Donchian S2 bám trend dài hạn)
-   - **Hệ thống Tự Tiến Hóa & Khám Nghiệm Sai Lầm (`dudu/evolution/`):**
-     - Khám nghiệm tử thi lệnh lỗ (`WeaknessAnalyzer`), bóc tách nhân tố thành công (`StrengthExtractor`), lai ghép di truyền sinh chuyên gia F1 (`AdvisorSynthesizer`).
-   - **Quy tắc Phòng thủ Tiền mặt (Macro Cash Defense):** Tự động phát hiện Bear Market (VN-Index dưới SMA50) để nâng tỷ trọng tiền mặt lên 70% nhằm bảo toàn vốn tối đa.
-   - **Bác sĩ Định lượng Chẩn đoán Cổ phiếu 360 độ (`dudu/diagnosis/`):** Chẩn đoán RS Rating, MA Trend, RSI, Volume Flow và khuyến nghị đồng thuận toàn hội đồng.
+### Thử nghiệm P6
 
-3. **Lõi Nghiên Cứu Định Lượng & Khuyến Nghị Thực Chiến `DuDu-Trading`:**
-   - Donchian Breakout (Turtle System 2: 55/20) tối ưu hóa bằng Thuật toán Di truyền (Genetic Algorithm) trên rổ VN100.
-   - Hội đồng 7 Chuyên gia AI, Điểm vào Kéo ngược (Pullback Retest), Dừng lỗ ATR Động (Chandelier Exit) và Phân bổ Vốn Nghịch đảo Biến động.
-   - Dashboard trực quan hóa với Tab chuyên biệt **🎯 Khuyến nghị Thực chiến** (Đánh giá thị trường, Tín hiệu Mua/Bán/Khóa hòa vốn, Quản trị vị thế, và Khám sức khỏe cổ phiếu 360°).
-   - Kiểm định nghiêm ngặt: Walk-Forward Validation (3.800 fold).
-   - Bộ kiểm thử toàn diện: **126 tests đạt 100% PASS** (`pytest tests/`).
+[Báo cáo P6](P6_REPORT.md) so sánh lịch luân phiên 5 và 10 phần vốn, xác nhận tín hiệu 3 phiên và tái cân bằng thích ứng. Phần Monte Carlo phân biệt khả năng sụt giảm quá 25% và khả năng kết kỳ lỗ. Xem riêng giai đoạn 2022–2024 trước khi diễn giải kết quả toàn kỳ.
 
----
+### Thử nghiệm P5
 
-## 0. Kết quả chính (đọc trước)
+[Báo cáo P5](P5_REPORT.md) so sánh ngưỡng tái cân bằng, vùng giữ theo thứ hạng, chu kỳ giao dịch và trượt giá theo thanh khoản. Đọc kết quả trên nhiều ngày bắt đầu để kiểm tra độ nhạy của từng phương án.
 
-Rổ VN100, 100 mã, 2.689 phiên từ 2016-01-04 đến 2026-10-09, vốn 1 tỷ VND, không margin,
-chi phí giao dịch đầy đủ (phí 0,15%/chiều, thuế bán 0,10%, trượt giá 0,10%/chiều).
+### Thử nghiệm P4
 
-| Chỉ số | Danh mục Donchian-55 | Tham số GA trên rổ | VN-Index mua-và-giữ |
-|---|---|---|---|
-| CAGR | +9,7% | +6,4% | **+10,9%** |
-| Sharpe | 0,60 | 0,47 | **0,65** |
-| MaxDD | **−49,5%** | −37,1% | −45,3% |
-| Calmar | 0,20 | 0,17 | **0,24** |
-| Số lệnh/năm | 17,1 | 32,1 | — |
+[Báo cáo rủi ro P4](P4_REPORT.md) phân rã lãi lỗ sau chi phí theo mã và ngành, so sánh 22 kịch bản và đo thời gian hồi đỉnh. Mốc sụt giảm 25% là mục tiêu nghiên cứu. Cấu hình theo đỉnh NAV vẫn vượt mốc trong kịch bản 10 phiên giảm sàn.
 
-Bốn kết luận định lượng, tất cả đều bất lợi cho giả thuyết ban đầu của đặc tả:
+### Thử nghiệm P3
 
-1. **Thua mua-và-giữ.** Danh mục kém VN-Index 1,2 điểm phần trăm CAGR, Sharpe thấp hơn và
-   drawdown sâu hơn. Đây là so sánh chưa cộng cổ tức tiền mặt cho chỉ số, tức chỉ số còn
-   được lợi thêm.
-2. **GA không tạo giá trị ngoài mẫu.** GA theo từng mã cho Calmar OOS trung vị **−0,065**
-   so với **−0,034** của tham số mặc định — tức GA làm kết quả ngoài mẫu **tệ hơn 0,030**.
-   Chỉ 7/100 mã đạt cổng chấp nhận. Khoảng cách trong mẫu/ngoài mẫu trung vị là 0,139:
-   dấu hiệu overfitting điển hình.
-3. **Walk-forward xác nhận.** Trên 3.800 fold, chỉ 26,2% fold phát sinh giao dịch; trong số
-   đó lợi nhuận 63 phiên test trung vị là **−0,84%** và chỉ **27,6%** fold có lãi. Tỷ lệ đạt
-   cổng Calmar > 0,5 là 6,7% trên mọi fold (25,6% nếu chỉ tính fold có giao dịch). Chênh lệch
-   lợi nhuận test giữa GA và mặc định là **−0,09 điểm phần trăm** — GA không hơn gì.
-4. **Bộ lọc thanh khoản là nút thắt.** Ngưỡng ADV 30 tỷ VND/phiên chỉ đạt **2,6% số quan sát
-   năm 2016** và mở dần tới **78,8% năm 2025**. Trong 5 năm đầu, chiến lược gần như không
-   giao dịch: phần lớn "kết quả" của giai đoạn đó chỉ là đường vốn phẳng, không phải hiệu suất
-   hoà vốn. Nới ngưỡng xuống 10 tỷ đưa Calmar trung vị từ 0,00 lên 0,04; bỏ hẳn lọc lên 0,08.
+[Báo cáo P3](P3_REPORT.md) so sánh phân bổ theo thành tích, ngân sách tiền mặt và giới hạn rủi ro NAV. Các danh mục và VN-Index cùng bắt đầu ngày 02/11/2017 sau khi đủ dữ liệu tính SMA50. Thử nghiệm bổ sung DGC dùng dữ liệu tách riêng.
 
-Mã nguồn, engine và hạ tầng đo lường đều hoạt động đúng; thứ không đứng vững là **giả thuyết
-có edge**. Repo công bố cả những con số này thay vì chỉ chọn cấu hình đẹp nhất. Cách đọc và
-toàn bộ giả định nằm trong [`METHODOLOGY.md`](METHODOLOGY.md).
+### Thử nghiệm P2
 
----
+[Báo cáo P2](P2_REPORT.md) so sánh bảy cách xếp hạng, sáu cấu hình quản trị vốn và ảnh hưởng của thanh khoản. Mẫu cố vấn dùng lịch niêm yết của 108 mã có dữ liệu, chưa tái tạo đầy đủ thành phần VN100 lịch sử. Thử nghiệm thanh khoản giữ mẫu 96 mã của P1 để đối chiếu từng cửa sổ.
+
+### Hội đồng 7 cố vấn
+
+[AdvisorCouncil](dudu/advisors/council.py) khởi tạo các lớp dưới đây. Chu kỳ tính theo phiên, lấy từ `rebalance_days` mặc định.
+
+| Cố vấn | Tín hiệu chính | Chu kỳ |
+|---|---|---:|
+| [ActiveAdvisor](dudu/advisors/active.py) | Động lượng, phân bổ theo thứ hạng | 10 |
+| [HarmonyAdvisor](dudu/advisors/harmony.py) | Xu hướng, tỷ trọng đều | 21 |
+| [PersistentAdvisor](dudu/advisors/persistent.py) | Biến động thấp, cân bằng rủi ro | 63 |
+| [CanslimAdvisor](dudu/advisors/canslim.py) | Nền giá và khối lượng | 10 |
+| [MeanReversionAdvisor](dudu/advisors/mean_reversion.py) | Đảo chiều sau quá bán | 20 |
+| [TurtleAdvisor](dudu/advisors/turtle.py) | Phá vỡ kênh Donchian | 20 |
+| [PullbackAdvisor](dudu/advisors/pullback.py) | Kiểm định lại vùng hỗ trợ | 10 |
+
+Hội đồng đặt tỷ trọng tiền mặt 70% khi cả giá đóng cửa VN-Index và SMA20 đều thấp hơn SMA50. Quy tắc này thuộc hội đồng. Pipeline Donchian có bộ lọc thị trường riêng. Xem [hồ sơ chiến lược](STRATEGY_RESEARCH_DOSSIER.md) để phân biệt các thử nghiệm lịch sử.
 
 ## 1. Vì sao Donchian Breakout
 
@@ -84,10 +59,7 @@ Thị trường Việt Nam có bốn đặc thù vi cấu trúc định hình l�
 | Cấm bán khống cổ phiếu cơ sở | Engine long-only tuyệt đối |
 | Thanh khoản phân tán | Lọc ADV 20 phiên ≥ 30 tỷ VND và trần tỷ trọng NAV |
 
-Trong nhóm chiến lược phù hợp, nhóm theo xu hướng (breakout) có lợi thế cấu trúc: hit rate
-thấp nhưng payoff cao, chịu được nhiễu và không đòi hỏi dự báo đảo chiều — vốn là điểm yếu
-của các chiến lược mean-reversion trên thị trường có xu hướng mạnh và hay bị margin call
-theo cụm.
+Giả thuyết cần kiểm tra là một số lệnh theo xu hướng có lãi lớn có thể bù cho nhiều lệnh lỗ nhỏ sau chi phí. Kiểm tra đồng thời mức sụt giảm, lợi nhuận ngoài mẫu và số cửa sổ có giao dịch.
 
 ## 2. Cấu trúc chiến lược
 
@@ -113,11 +85,12 @@ Unit = (risk_per_unit × Equity) / N                  # chế độ "volatility"
 > 60% NAV/mã. Đây là mâu thuẫn số học trong đặc tả ("mỗi Unit chiếm 5–7% NAV" so với
 > công thức `1%×Equity/(ATR×Giá)`) và đã được xử lý tường minh.
 
-## 3. Cài đặt
+## 3. Cài đặt trên PowerShell
 
-```bash
-python -m venv .venv && .venv\Scripts\activate     # Windows
-pip install -r requirements.txt
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
 Yêu cầu: Python ≥ 3.10. `truststore` là bắt buộc trong mạng nội bộ có proxy chèn chứng thư
@@ -126,17 +99,24 @@ gốc (Kaspersky/BIDV CA) — nếu không, mọi request HTTPS tới API dữ l
 
 ## 4. Chạy pipeline
 
-```bash
-python scripts/fetch_data.py --group VN100 --start 2016-01-01   # tải và cache OHLCV
-python scripts/run_research.py --jobs 10                         # chạy toàn bộ nghiên cứu
-python scripts/build_site.py                                     # đồng bộ site/ -> docs/ (GitHub Pages)
-```
-
-Chạy thử nhanh:
+**Nghiên cứu tách biệt.** Chuẩn bị [cache OHLCV](data/README.md) và manifest VN100. Đặt tên thư mục mới cho mỗi lần chạy để giữ kết quả cũ.
 
 ```bash
-python scripts/run_research.py --limit 12 --fast --no-walkforward
+python scripts/run_research.py --offline --jobs 10 --output results/baseline_20241231
+python scripts/run_research.py --offline --limit 12 --fast --no-walkforward --output results/smoke
 ```
+
+Lệnh đầu chạy đầy đủ. Lệnh thứ hai chỉ kiểm tra nhanh. Mỗi thư mục nhận `research_full.json.gz` và chín tệp JSON trong `data/`. Khi thiếu cache, chế độ offline dừng và báo tệp thiếu. Không kết hợp với `--refresh`.
+
+**Cập nhật dữ liệu website tại máy.** Các lệnh dưới đây có thể tải dữ liệu mới và ghi đè kết quả mặc định trong `site/data/` và `results/`.
+
+```bash
+python scripts/fetch_data.py --group VN100 --start 2016-01-01
+python scripts/run_research.py --jobs 10
+python scripts/build_site.py --check
+```
+
+[Workflow Pages](.github/workflows/pages.yml) triển khai trực tiếp từ `site/`. Chỉ dùng `python scripts/build_site.py --out docs` khi cần một bản sao riêng.
 
 ### Lưu ý về giới hạn API
 
@@ -152,9 +132,17 @@ Hệ thống hỗ trợ cập nhật dữ liệu tự động **mỗi 5 phút tr
 - **Nguồn dữ liệu dự phòng**: Vietcap (VCI) qua vnstock 3.x với RateLimiter điều tiết 48 req/phút.
 
 Workflow GitHub Actions (`.github/workflows/update-data.yml`) kích hoạt:
-- `cron: "*/5 2-8 * * 1-5"`: Cập nhật ảnh chụp thị trường và tín hiệu mỗi 5 phút trong phiên.
-- `cron: "0 8 * * 1-5"`: 15:00 VN chốt phiên, kích hoạt pipeline nghiên cứu đầy đủ (GA + walk-forward).
+- `cron: "*/10 2-4 * * 1-5"` và `cron: "*/10 6-7 * * 1-5"`: Cập nhật ảnh chụp thị trường mỗi 10 phút trong phiên sáng/chiều (tự bỏ qua ngoài phiên, nghỉ trưa, cuối tuần và ngày nghỉ lễ HOSE qua `--skip-if-closed`).
+- Mốc snapshot bắt buộc: `09:45`, `10:00`, `11:30`, `13:30`, `14:00`, `15:00` (UTC+7).
+- `cron: "0 8 * * 1-5"`: 15:00 VN chốt phiên, chạy kiểm thử + pipeline nghiên cứu đầy đủ (GA + walk-forward).
 - `cron: "0 22 * * 5"`: 05:00 VN thứ Bảy bản làm sâu cuối tuần.
+- Sử dụng `fetch-depth: 1` và `actions/cache@v4` cho `data/cache` để tối ưu băng thông & tốc độ chạy.
+
+Giao diện web (`site/`) đã được nâng cấp **iPhone Mobile-First**:
+- Thanh điều hướng dưới màn hình 5 mục (`Tổng quan`, `Cơ hội`, `Chẩn đoán`, `Danh mục`, `Hội đồng AI`) hỗ trợ `safe-area-inset-bottom`.
+- Chế độ **Sáng / Tối** (tự nhớ lựa chọn trong `localStorage` và theo `prefers-color-scheme`).
+- Phân biệt trực quan giữa **Dữ liệu thực tế (HOSE)**, **Dữ liệu mô phỏng (V-DBO / Backtest)** và **Nghiên cứu P2–P13 (HoldoutLock ≥ 01/01/2025)**.
+- Phân loại 5 pha cổ phiếu trong phiên (`Dẫn dắt`, `Bứt phá`, `Tích lũy`, `Phá vỡ giả`, `Suy yếu`) và tab **Chẩn đoán 360°** đủ 7 cố vấn AI.
 
 Client web dashboard tích hợp cơ chế tự động polling mỗi 5 phút với cache-busting `?_t=...`, đồng hồ đếm ngược từng giây và nút làm mới dữ liệu tức thì.
 
@@ -183,6 +171,11 @@ python scripts/snapshot.py --at "2026-10-12T10:00:00+07:00"   # mô phỏng mộ
 
 ```
 dudu/
+  advisors/       Hội đồng 7 cố vấn và chế độ thị trường
+  execution/      Quy tắc khớp lệnh, khóa holdout, quản lý sổ lệnh
+  evolution/      Phân tích giao dịch và tổng hợp cố vấn
+  diagnosis/      Chẩn đoán cổ phiếu
+  universe/       Thành phần rổ theo thời điểm, tách biệt với manifest tĩnh
   config.py       Cấu hình vi cấu trúc thị trường, tham số chiến lược, không gian GA
   data.py         Universe VCI, tải OHLCV vnstock, cache CSV nén, điều tiết rate limit
   indicators.py   Donchian, ATR Wilder, SMA, giá trần/sàn, FeatureBank tính trước
@@ -201,8 +194,10 @@ tests/            Kiểm thử đơn vị cho engine, metrics, GA, dữ liệu, 
 
 ## 7. Kiểm thử
 
+Xem kết quả theo commit ở [GitHub Actions](https://github.com/vnidata/DuDu-Trading/actions/workflows/update-data.yml), bước Kiểm thử. Khi chạy tại máy, đọc tổng số bài đạt và lỗi ở cuối lệnh pytest.
+
 ```bash
-python -m pytest tests -q          # 79 test, không cần mạng
+python -m pytest tests -o addopts="" -q
 node scripts/check_site.js         # đối chiếu id/canvas/JSON giữa HTML và JS
 node scripts/smoke_dom.js          # chạy app.js trên DOM giả với dữ liệu thật
 ```

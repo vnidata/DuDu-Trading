@@ -155,6 +155,7 @@ async function boot() {
   }
 
   renderSnapshot();
+  renderPhaseSummary();
   renderRecommendations();
   renderAdvisors();
   renderTrades();
@@ -165,6 +166,8 @@ async function boot() {
   renderPortfolio();
   renderConstraints();
   renderMethod();
+  renderResearchP2P13();
+  initDiagnosisPage();
   initStockDoctor();
   initLivePolling();
 }
@@ -253,6 +256,8 @@ async function refreshSnapshotData() {
         fillHeader();
       }
       renderSnapshot();
+      renderPhaseSummary();
+      renderResearchP2P13();
       renderRecommendations();
       renderAdvisors();
     }
@@ -481,6 +486,9 @@ function fillHeader() {
   el("metaSource").textContent = m.data.source;
   el("metaUniverse").textContent = `${m.data.universe_group} · ${m.data.n_symbols} mã`;
   el("metaRange").textContent = `${m.data.date_start} → ${m.data.date_end}`;
+  if (m.data.date_end >= "2025-01-01") {
+    el("metaRange").textContent += " · Kết quả cũ có kỳ dữ liệu giao với holdout, chưa kiểm định lại";
+  }
   el("metaUpdated").textContent = (m.generated_at || "").slice(0, 16).replace("T", " ");
   el("footerText").innerHTML =
     `DuDu-Trading v${m.app.version} · <a href="${m.app.repo_url}" target="_blank" rel="noopener">mã nguồn trên GitHub</a> · ` +
@@ -546,7 +554,9 @@ function renderPortfolioChart() {
     ["Calmar", fmtNum(h.portfolio_calmar), fmtNum(h.benchmark_calmar), h.portfolio_calmar - h.benchmark_calmar],
   ];
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
-  el("benchCompare").innerHTML =
+  const samePeriod = h.benchmark_sessions === state.meta.data.n_sessions;
+  el("benchCompare").innerHTML = !samePeriod ?
+    "<tbody><tr><td>Chưa xác nhận đủ phiên VN-Index cùng kỳ. Tạm ẩn so sánh.</td></tr></tbody>" :
     `<thead><tr><th>Chỉ số</th><th>Danh mục Donchian-55</th><th>${esc(h.benchmark_symbol || "VNINDEX")} mua-và-giữ</th><th>Chênh lệch</th></tr></thead><tbody>` +
     cmpRows
       .map((r) => `<tr><td>${r[0]}</td><td class="${signCls(num(r[3]))}">${r[1]}</td><td class="dim">${r[2]}</td>
@@ -1746,21 +1756,31 @@ let currentTradeSearch = "";
 function renderTrades() {
   const tradesData = state.tradesData;
   const trades = tradesData && Array.isArray(tradesData.trades) ? tradesData.trades : (Array.isArray(tradesData) ? tradesData : []);
-  const kpis = state.snapshot && state.snapshot.trade_kpis ? state.snapshot.trade_kpis : {
-    total_trades: trades.length,
-    open_trades: trades.filter((t) => t.status === "OPEN").length,
-    closed_trades: trades.filter((t) => t.status === "CLOSED").length,
-    win_count: trades.filter((t) => (t.pnl_vnd || t.pnl || 0) > 0).length,
-    loss_count: trades.filter((t) => (t.pnl_vnd || t.pnl || 0) <= 0).length,
-    win_rate: 29.91,
-    profit_factor: 1.10,
-    total_pnl: 123607145.0,
+  const closed = trades.filter(t => t.status === "CLOSED");
+  const opened = trades.filter(t => t.status === "OPEN");
+  const wins = closed.filter(t => t.pnl_vnd > 0);
+  const losses = closed.filter(t => t.pnl_vnd <= 0);
+  const sum = rows => rows.reduce((v, t) => v + t.pnl_vnd, 0);
+  const realized = sum(closed), floating = sum(opened);
+  const kpis = {
+    total_trades: trades.length, closed_trades: closed.length, open_trades: opened.length,
+    win_count: wins.length, loss_count: losses.length,
+    win_rate: closed.length ? 100 * wins.length / closed.length : null,
+    profit_factor: sum(losses) < 0 ? sum(wins) / -sum(losses) : null,
+    total_pnl: realized + floating,
   };
+  const meta = tradesData?.metadata;
+  const verified = meta?.strategy === "V-DBO Trend Focus" &&
+    meta.params?.n_in === 30 && meta.params?.n_out === 15 &&
+    meta.period === "2025-01-01 to 2026-10-12" &&
+    trades.length > 0 && trades.length === closed.length + opened.length &&
+    trades.every(t => Number.isFinite(t.pnl_vnd)) &&
+    meta.summary?.total_net_pnl_vnd === kpis.total_pnl &&
+    meta.summary.total_trades === closed.length && meta.summary.open_trades === opened.length;
 
-  // 1. KPI Cards
   const kpiEl = el("tradesKpiGrid");
   if (kpiEl) {
-    kpiEl.innerHTML = `
+    kpiEl.innerHTML = !verified ? "<p>Chưa đối soát được sổ lệnh. Tạm ẩn KPI.</p>" : `
       <div class="kpi-card">
         <div class="kpi-label">Tổng lệnh đã phát sinh</div>
         <div class="kpi-val">${kpis.total_trades}</div>
@@ -1774,12 +1794,12 @@ function renderTrades() {
       <div class="kpi-card">
         <div class="kpi-label">Hệ số Lời / Lỗ (Profit Factor)</div>
         <div class="kpi-val pos">${fmtNum(kpis.profit_factor, 2)}</div>
-        <div class="kpi-sub">Lãi gánh lỗ (Trend Following)</div>
+        <div class="kpi-sub">Chỉ tính lệnh đã chốt</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Tổng lãi ròng thực tế</div>
-        <div class="kpi-val pos">+${fmtVnd(kpis.total_pnl)}</div>
-        <div class="kpi-sub">+12.36% NAV ban đầu (1.0 tỷ)</div>
+        <div class="kpi-label">Lãi/lỗ mô phỏng (VND)</div>
+        <div class="kpi-val ${kpis.total_pnl >= 0 ? "pos" : "neg"}">${fmtInt(kpis.total_pnl)}</div>
+        <div class="kpi-sub">Đã chốt ${fmtInt(realized)} · Thả nổi ${fmtInt(floating)}</div>
       </div>`;
   }
 
@@ -1931,15 +1951,16 @@ function openStockDoctor(symbol) {
     banner.innerHTML = `🏥 KẾT LUẬN: SUY YẾU — KHUYẾN NGHỊ HẠ TỶ TRỌNG HOẶC ĐỨNG NGOÀI QUAN SÁT`;
   }
 
-  // Advisor opinions
+  // Advisor opinions (đủ 7 cố vấn AI)
   const opGrid = el("diagAdvisorOpinions");
   const advNames = [
     { name: "Chủ Động (2W)", score: rs > 70 ? "+0.65 (MUA)" : "-0.15 (GIỮ)" },
     { name: "Nhịp Nhàng (1M)", score: isUp ? "+0.45 (MUA)" : "+0.10 (QUAN SÁT)" },
-    { name: "Bền Bỉ (3M)", score: "+0.30 (THEO DÕI)" },
+    { name: "Bền Bỉ (3M)", score: rs >= 60 ? "+0.35 (THEO DÕI)" : "-0.10 (TRUNG LẬP)" },
     { name: "CANSLIM VSA", score: volSurge > 1.3 ? "+0.85 (BÙNG NỔ)" : "+0.20 (CHỜ VOL)" },
     { name: "Mean Reversion", score: rsi < 40 ? "+0.70 (BẮT ĐÁY)" : "-0.20 (KHÔNG MUA)" },
     { name: "Turtle S2", score: dist55 >= -1.0 ? "+0.90 (BREAKOUT)" : "-0.05 (CHỜ)" },
+    { name: "Pullback Retest", score: (dist55 >= -6.0 && dist55 < -1.0 && volSurge <= 1.0) ? "+0.60 (KIỂM ĐỊNH)" : "+0.05 (CHỜ)" },
   ];
   if (opGrid) {
     opGrid.innerHTML = advNames.map((a) => `
@@ -1968,20 +1989,257 @@ function openStockDoctor(symbol) {
   modal.style.display = "flex";
 }
 
+/* ------------------------------ giao diện sáng / tối ------------------------------ */
+function applyTheme(theme) {
+  const isLight = theme === "light";
+  if (document.documentElement && typeof document.documentElement.setAttribute === "function") {
+    document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
+  }
+  const btn = el("btnThemeToggle");
+  if (btn) btn.textContent = isLight ? "🌙" : "☀️";
+  const metaTheme = el("themeColorMeta");
+  if (metaTheme && typeof metaTheme.setAttribute === "function") {
+    metaTheme.setAttribute("content", isLight ? "#f4f6f9" : "#0b0f14");
+  }
+  COLORS.grid = isLight ? "#e2e8f0" : "#1f2a3a";
+  COLORS.text = isLight ? "#475569" : "#93a3b8";
+  if (typeof Chart !== "undefined") {
+    Chart.defaults.color = COLORS.text;
+    Object.values(state.charts).forEach((c) => {
+      if (!c) return;
+      if (c.options?.scales?.x?.grid) c.options.scales.x.grid.color = COLORS.grid;
+      if (c.options?.scales?.y?.grid) c.options.scales.y.grid.color = COLORS.grid;
+      c.update("none");
+    });
+  }
+}
+
+function initThemeToggle() {
+  let saved = null;
+  try { saved = localStorage.getItem("dudu_theme"); } catch (_) {}
+  if (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+    saved = "light";
+  }
+  applyTheme(saved || "dark");
+  const btn = el("btnThemeToggle");
+  if (btn) {
+    btn.onclick = () => {
+      const cur = (document.documentElement && typeof document.documentElement.getAttribute === "function")
+        ? document.documentElement.getAttribute("data-theme")
+        : "dark";
+      const next = cur === "light" ? "dark" : "light";
+      try { localStorage.setItem("dudu_theme", next); } catch (_) {}
+      applyTheme(next);
+    };
+  }
+}
+
+/* ------------------------------ pha cổ phiếu & độ tươi dữ liệu ------------------------------ */
+function renderPhaseSummary() {
+  const snap = state.snapshot;
+  const freshEl = el("originFreshness");
+  if (freshEl) {
+    if (snap && snap.as_of) {
+      const st = snap.is_final ? "Đã chốt phiên" : "Trong phiên (chưa chốt)";
+      const cp = snap.checkpoint ? ` · Mốc ${snap.checkpoint}` : "";
+      freshEl.textContent = `Cập nhật: ${String(snap.as_of).replace("T", " ").slice(0, 16)} (${st}${cp})`;
+    } else {
+      freshEl.textContent = "Chưa có snapshot";
+    }
+  }
+
+  const grid = el("phaseSummaryGrid");
+  if (!grid) return;
+  const counts = (snap && snap.phase_summary) ? snap.phase_summary : (() => {
+    const c = { leader: 0, breakout: 0, accumulation: 0, false_breakout: 0, weak: 0 };
+    const syms = (snap && Array.isArray(snap.symbols)) ? snap.symbols : [];
+    syms.forEach((s) => {
+      if (s.phase && c[s.phase] !== undefined) c[s.phase]++;
+      else if (s.signal_entry) c.breakout++;
+      else if (s.at_floor || s.signal_exit) c.weak++;
+      else if (s.dist_to_upper_pct != null && s.dist_to_upper_pct >= -0.05 && (s.change_pct || 0) >= 0) c.leader++;
+      else if (s.dist_to_upper_pct != null && s.dist_to_upper_pct >= -0.12) c.accumulation++;
+      else c.weak++;
+    });
+    return c;
+  })();
+
+  const items = [
+    { key: "leader", label: "Dẫn dắt" },
+    { key: "breakout", label: "Bứt phá" },
+    { key: "accumulation", label: "Tích lũy" },
+    { key: "false_breakout", label: "Phá vỡ giả" },
+    { key: "weak", label: "Suy yếu" },
+  ];
+  grid.innerHTML = items.map((it) => `
+    <div class="phase-chip ${it.key}">
+      <div class="p-count">${counts[it.key] || 0}</div>
+      <div class="p-label">${esc(it.label)}</div>
+    </div>`).join("");
+}
+
+/* ------------------------------ tổng hợp nghiên cứu P2–P13 ------------------------------ */
+function renderResearchP2P13() {
+  const tbody = el("researchP2P13Table") ? el("researchP2P13Table").querySelector("tbody") : null;
+  if (!tbody) return;
+  const fallback = [
+    { id: "P2–P6", title: "Xếp hạng & quản trị vốn", cagr: "3.26%", max_dd: "-18.54%", status: "Đã hoàn tất", note: "Cơ sở 7 cố vấn, luân phiên vốn và mô phỏng Monte Carlo." },
+    { id: "P7–P8", title: "Lọc độ rộng N10 + B50 (W)", cagr: "4.98%", max_dd: "-12.23%", status: "Nghiên cứu", note: "Chỉ mua khi ≥10 mã đủ thanh khoản và ≥50% trên SMA50." },
+    { id: "P9", title: "Phòng thủ WBHS", cagr: "4.73%", max_dd: "-10.85%", status: "Nghiên cứu", note: "Giảm lỗ ròng 2022–2024 từ -101,13 xuống -53,11 triệu VND." },
+    { id: "P10", title: "RS60 + Xác nhận top 5 (QC)", cagr: "4.05%", max_dd: "-9.60%", status: "Mốc chuẩn", note: "Lỗ ròng 2022–2024 thu hẹp còn -2,52 triệu VND (6,45% NAV)." },
+    { id: "P11", title: "Đồng thuận QCT / QCTN", cagr: "4.20%", max_dd: "-9.45%", status: "Theo dõi", note: "QCT tăng CAGR lên 5,39% nhưng DD tăng; QCTN trung tính hơn." },
+    { id: "P12", title: "Phân bổ theo trạng thái", cagr: "3.63%", max_dd: "-10.15%", status: "Loại bỏ", note: "Thua QC ở cả 3 mô hình trượt giá. Giữ nguyên QC." },
+    { id: "P13", title: "Bộ lọc đi ngang B/T/E", cagr: "3.89–4.06%", max_dd: "-9.27–9.58%", status: "Loại bỏ", note: "Không cải thiện lỗ đi ngang 2022–2024 so với QC." },
+  ];
+  const stages = state.snapshot?.research_context?.stages || fallback;
+  tbody.innerHTML = stages.map((st) => {
+    const cls = st.status === "Mốc chuẩn" ? "ok" : (st.status === "Loại bỏ" ? "no" : "info");
+    return `<tr>
+      <td><b>${esc(st.id)}</b></td>
+      <td style="text-align:left">${esc(st.title)}</td>
+      <td class="mono">${esc(st.cagr)}</td>
+      <td class="mono neg">${esc(st.max_dd)}</td>
+      <td><span class="badge ${cls}">${esc(st.status)}</span></td>
+      <td style="text-align:left; white-space:normal; min-width:200px">${esc(st.note)}</td>
+    </tr>`;
+  }).join("");
+}
+
+/* ------------------------------ tab chẩn đoán cổ phiếu 360° ------------------------------ */
+function initDiagnosisPage() {
+  const input = el("diagPageInput");
+  const btn = el("diagPageBtn");
+  const list = el("diagSymbolList");
+  const quick = el("diagQuickPicks");
+  const syms = (state.snapshot && Array.isArray(state.snapshot.symbols))
+    ? state.snapshot.symbols.map((s) => s.symbol).filter(Boolean)
+    : (state.symbols || []).map((s) => s.symbol).filter(Boolean);
+
+  if (list) {
+    list.innerHTML = syms.slice(0, 120).map((s) => `<option value="${esc(s)}"></option>`).join("");
+  }
+  const topSyms = ["FPT", "HPG", "VCB", "SSI", "MBB", "VNM"].filter((s) => syms.includes(s));
+  const picks = topSyms.length ? topSyms : syms.slice(0, 6);
+  if (quick) {
+    quick.innerHTML = picks.map((s) => `<button type="button" class="btn-pill" data-sym="${esc(s)}">${esc(s)}</button>`).join("");
+    quick.querySelectorAll("button[data-sym]").forEach((b) => {
+      b.onclick = () => {
+        if (input) input.value = b.dataset.sym;
+        renderDiagnosisPage(b.dataset.sym);
+      };
+    });
+  }
+  const run = () => {
+    const val = (input ? input.value : "").trim().toUpperCase();
+    if (val) renderDiagnosisPage(val);
+  };
+  if (btn) btn.onclick = run;
+  if (input) input.onkeydown = (e) => { if (e.key === "Enter") run(); };
+  if (picks.length) renderDiagnosisPage(picks[0]);
+}
+
+function renderDiagnosisPage(symbol) {
+  const out = el("diagPageResult");
+  if (!out) return;
+  const symData = (state.snapshot?.symbols || []).find((s) => s.symbol === symbol)
+    || (state.symbols || []).find((s) => s.symbol === symbol);
+  if (!symData) {
+    out.innerHTML = `<div class="card"><p class="note" style="margin:0">Không tìm thấy mã <b>${esc(symbol)}</b> trong dữ liệu VN100 hiện tại.</p></div>`;
+    return;
+  }
+
+  const price = Number(symData.close || 0);
+  const chg = Number(symData.change_pct || 0);
+  const atr = Number(symData.atr || price * 0.03);
+  const volRatio = Number(symData.vol_ratio || (symData.adv20_bn ? symData.turnover_bn / symData.adv20_bn : 1.0));
+  const dist55 = symData.dist_to_upper_pct != null ? symData.dist_to_upper_pct * 100 : null;
+  const phaseLabel = symData.phase_label || (symData.signal_entry ? "Bứt phá" : (symData.at_floor ? "Suy yếu" : "Tích lũy"));
+  const stopPx = Math.max(0, price - 2.0 * atr);
+  const tp1Px = price + 3.0 * atr;
+  const tp2Px = price + 5.0 * atr;
+  const buyLow = price * 0.985;
+  const buyHigh = price * 1.005;
+  const weightPct = symData.passes_adv ? (symData.signal_entry ? "8–12% NAV" : "5–8% NAV") : "0% (Dưới ADV30 tỷ)";
+
+  const opinions = [
+    { n: "Active (2W)", ok: chg > 0 && symData.passes_adv, txt: chg > 0 ? "Ủng hộ" : "Quan sát" },
+    { n: "Harmony (1M)", ok: !symData.signal_exit, txt: symData.signal_exit ? "Cảnh báo" : "Ổn định" },
+    { n: "Persistent (3M)", ok: (symData.atr_pct || 0.03) <= 0.038, txt: (symData.atr_pct || 0.03) <= 0.038 ? "Biến động thấp" : "Biến động cao" },
+    { n: "CANSLIM VSA", ok: volRatio >= 1.2 && chg >= 0, txt: volRatio >= 1.2 ? "Vol bùng nổ" : "Chờ dòng tiền" },
+    { n: "Mean Reversion", ok: chg <= -0.025, txt: chg <= -0.025 ? "Theo dõi hồi" : "Không quá bán" },
+    { n: "Turtle S2", ok: !!symData.signal_entry, txt: symData.signal_entry ? "Breakout 55" : "Chưa vượt đỉnh" },
+    { n: "Pullback Retest", ok: dist55 !== null && dist55 >= -6 && dist55 < -1, txt: (dist55 !== null && dist55 >= -6 && dist55 < -1) ? "Gần hỗ trợ" : "Chờ nhịp chỉnh" },
+  ];
+
+  out.innerHTML = `
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-head-row">
+        <div>
+          <h3 style="margin:0; font-size:20px; color:var(--text)">${esc(symbol)} · <span class="mono">${price ? fmtInt(price) + " đ" : "—"}</span>
+            <span class="${signCls(chg)}" style="font-size:14px">(${chg > 0 ? "+" : ""}${fmtPct(chg, 2)})</span>
+          </h3>
+          <div class="note" style="margin:2px 0 0 0">Pha giá: <b>${esc(phaseLabel)}</b> · Thanh khoản: ${fmtNum(symData.turnover_bn || 0, 1)} tỷ · ADV20: ${fmtNum(symData.adv20_bn || 0, 1)} tỷ</div>
+        </div>
+        <span class="badge ${symData.signal_entry ? "buy" : (symData.signal_exit ? "sell" : "hold")}">${symData.signal_entry ? "MUA BREAKOUT" : (symData.signal_exit ? "CẢNH BÁO THOÁT" : "THEO DÕI")}</span>
+      </div>
+      <div class="diagnosis-grid">
+        <div class="diagnosis-box"><div class="lbl">Vùng mua đề xuất</div><div class="val">${price ? fmtInt(buyLow) + "–" + fmtInt(buyHigh) : "—"}</div></div>
+        <div class="diagnosis-box"><div class="lbl">Cắt lỗ (2×ATR)</div><div class="val neg">${price ? fmtInt(stopPx) : "—"}</div></div>
+        <div class="diagnosis-box"><div class="lbl">Chốt lời 1 / 2</div><div class="val pos">${price ? fmtInt(tp1Px) + " / " + fmtInt(tp2Px) : "—"}</div></div>
+        <div class="diagnosis-box"><div class="lbl">Tỷ trọng đề xuất</div><div class="val">${esc(weightPct)}</div></div>
+        <div class="diagnosis-box"><div class="lbl">Vol / ADV20</div><div class="val">${fmtNum(volRatio, 2)}x</div></div>
+        <div class="diagnosis-box"><div class="lbl">Cách đỉnh Donchian 55</div><div class="val">${dist55 !== null ? (dist55 >= 0 ? "+" : "") + dist55.toFixed(1) + "%" : "—"}</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h4 style="margin:0 0 10px 0; font-size:14px">Nhận định từ Hội đồng 7 Cố vấn AI</h4>
+      <div class="grid c3" style="gap:8px">
+        ${opinions.map((o) => `
+          <div class="diagnosis-box" style="padding:8px 10px">
+            <div class="lbl">${esc(o.n)}</div>
+            <div class="val ${o.ok ? "pos" : "dim"}" style="font-size:12.5px">${esc(o.txt)}</div>
+          </div>`).join("")}
+      </div>
+      <p class="note" style="margin:10px 0 0 0">Dữ liệu phiên hiện tại có thể chưa chốt (ATC). Tỷ trọng và vùng giá chỉ mang tính tham khảo định lượng, không phải khuyến nghị đầu tư.</p>
+    </div>`;
+}
+
 /* ------------------------------ điều hướng ------------------------------ */
-function initTabs() {
-  el("tabs").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-tab]");
-    if (!btn) return;
-    document.querySelectorAll("nav.tabs button").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll("section.tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + btn.dataset.tab));
-    btn.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-    Object.values(state.charts).forEach((c) => c && c.resize());
-    window.scrollTo({ top: 0, behavior: "instant" });
+function switchTab(tabName) {
+  document.querySelectorAll("nav.tabs button").forEach((b) => {
+    const active = b.dataset.tab === tabName;
+    b.classList.toggle("active", active);
+    if (active) b.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   });
+  document.querySelectorAll("nav.bottom-nav button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tabName);
+  });
+  document.querySelectorAll("section.tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + tabName));
+  Object.values(state.charts).forEach((c) => c && c.resize());
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function initTabs() {
+  const tabsEl = el("tabs");
+  if (tabsEl) {
+    tabsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-tab]");
+      if (!btn) return;
+      switchTab(btn.dataset.tab);
+    });
+  }
+  const bottomNav = el("bottomNav");
+  if (bottomNav) {
+    bottomNav.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-tab]");
+      if (!btn) return;
+      switchTab(btn.dataset.tab);
+    });
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  initThemeToggle();
   initTabs();
   boot();
 });

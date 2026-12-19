@@ -30,6 +30,25 @@ from .utils import safe_float, utc_now_iso
 
 VN_TZ = timezone(timedelta(hours=7))
 
+# Các mốc snapshot chính trong phiên HOSE (giờ Việt Nam, UTC+7)
+SNAPSHOT_CHECKPOINTS = ("09:45", "10:00", "11:30", "13:30", "14:00", "15:00")
+
+# Lịch nghỉ lễ công bố HOSE cơ bản (2025-2027). Mở rộng khi Sở công bố lịch năm mới.
+VN_HOLIDAYS = frozenset({
+    # 2025
+    "2025-01-01",
+    "2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30", "2025-01-31",
+    "2025-04-07", "2025-04-30", "2025-05-01", "2025-05-02",
+    "2025-09-01", "2025-09-02",
+    # 2026
+    "2026-01-01",
+    "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20",
+    "2026-04-27", "2026-04-30", "2026-05-01",
+    "2026-09-01", "2026-09-02",
+    # 2027 (các ngày cố định)
+    "2027-01-01", "2027-04-30", "2027-05-01", "2027-05-03", "2027-09-02",
+})
+
 # Khung giờ phiên HOSE (áp dụng từ sau chuyển đổi hệ thống KRX):
 #   09:00-09:15  phiên mở cửa (ATO)
 #   09:15-11:30  khớp lệnh liên tục buổi sáng
@@ -54,14 +73,64 @@ SESSION_LABELS = {
     "holiday": "Cuối tuần / ngày nghỉ",
 }
 
+# Tóm tắt kết quả nghiên cứu P2–P13 (chỉ đọc từ dữ liệu <= 2024-12-31, tuân thủ HoldoutLock)
+RESEARCH_CONTEXT_P2_P13 = {
+    "holdout_lock_from": "2025-01-01",
+    "sample_period": "2017-11-02 to 2024-12-31",
+    "data_classification": "research_only",
+    "universe_note": "Rổ proxy 108 mã có dữ liệu lịch sử (chưa tái tạo đầy đủ VN100 point-in-time)",
+    "recommended_baseline": "QC (P10)",
+    "balanced_candidate": "Q (P10)",
+    "stages": [
+        {"id": "P2–P6", "title": "Xếp hạng & quản trị vốn", "cagr": "3.26%", "max_dd": "-18.54%", "status": "Đã hoàn tất", "note": "Cơ sở 7 cố vấn, luân phiên vốn và mô phỏng Monte Carlo."},
+        {"id": "P7–P8", "title": "Lọc độ rộng N10 + B50 (W)", "cagr": "4.98%", "max_dd": "-12.23%", "status": "Nghiên cứu", "note": "Chỉ mua khi ≥10 mã đủ thanh khoản và ≥50% trên SMA50."},
+        {"id": "P9", "title": "Phòng thủ WBHS", "cagr": "4.73%", "max_dd": "-10.85%", "status": "Nghiên cứu", "note": "Giảm lỗ ròng 2022–2024 từ -101,13 xuống -53,11 triệu VND."},
+        {"id": "P10", "title": "RS60 + Xác nhận top 5 (QC)", "cagr": "4.05%", "max_dd": "-9.60%", "status": "Mốc chuẩn", "note": "Lỗ ròng 2022–2024 thu hẹp còn -2,52 triệu VND (6,45% NAV)."},
+        {"id": "P11", "title": "Đồng thuận QCT / QCTN", "cagr": "4.20%", "max_dd": "-9.45%", "status": "Theo dõi", "note": "QCT tăng CAGR lên 5,39% nhưng DD tăng; QCTN trung tính hơn."},
+        {"id": "P12", "title": "Phân bổ theo trạng thái", "cagr": "3.63%", "max_dd": "-10.15%", "status": "Loại bỏ", "note": "Thua QC ở cả 3 mô hình trượt giá. Giữ nguyên QC."},
+        {"id": "P13", "title": "Bộ lọc đi ngang B/T/E", "cagr": "3.89–4.06%", "max_dd": "-9.27–9.58%", "status": "Loại bỏ", "note": "Không cải thiện lỗ đi ngang 2022–2024 so với QC."},
+    ],
+}
+
 
 def vn_now() -> datetime:
     return datetime.now(tz=VN_TZ)
 
 
+def is_trading_day(dt: datetime) -> bool:
+    """True nếu là ngày làm việc và không nằm trong danh sách ngày nghỉ HOSE."""
+    return dt.weekday() < 5 and dt.date().isoformat() not in VN_HOLIDAYS
+
+
+def should_run_intraday(dt: datetime, grace_minutes: int = 10) -> bool:
+    """Kiểm tra có nên chạy snapshot tự động trong phiên hay tạm dừng."""
+    if not is_trading_day(dt):
+        return False
+    mins = dt.hour * 60 + dt.minute
+    morning_start = 9 * 60
+    morning_end = 11 * 60 + 30 + grace_minutes
+    afternoon_start = 13 * 60 - 5
+    afternoon_end = 15 * 60 + grace_minutes
+    return (morning_start <= mins <= morning_end) or (afternoon_start <= mins <= afternoon_end)
+
+
+def nearest_checkpoint(dt: datetime, tolerance_minutes: int = 10) -> str | None:
+    """Trả về mốc checkpoint HOSE gần nhất nếu nằm trong sai số cho phép."""
+    mins = dt.hour * 60 + dt.minute
+    best_cp = None
+    best_diff = tolerance_minutes + 1
+    for cp in SNAPSHOT_CHECKPOINTS:
+        h, m = map(int, cp.split(":"))
+        diff = abs(mins - (h * 60 + m))
+        if diff < best_diff:
+            best_diff = diff
+            best_cp = cp
+    return best_cp
+
+
 def session_of(dt: datetime) -> str:
-    """Nhãn phiên theo giờ Việt Nam. Trả 'holiday' cho thứ Bảy và Chủ nhật."""
-    if dt.weekday() >= 5:
+    """Nhãn phiên theo giờ Việt Nam. Trả 'holiday' cho cuối tuần và ngày nghỉ lễ HOSE."""
+    if not is_trading_day(dt):
         return "holiday"
     t = dt.time()
     if t < OPEN_ATO:
@@ -77,6 +146,30 @@ def session_of(dt: datetime) -> str:
     if t < CLOSE:
         return "atc"
     return "closed"
+
+
+def _classify_phase(
+    chg: float,
+    breakout: bool,
+    dist_upper: float | None,
+    above_lower: bool,
+    vol_ratio: float | None,
+    passes_adv: bool,
+    at_floor: bool,
+    prev_above_upper: bool,
+) -> tuple[str, str]:
+    """Phân loại pha cổ phiếu: Dẫn dắt / Bứt phá / Phá vỡ giả / Tích lũy / Suy yếu."""
+    if at_floor or not above_lower:
+        return "weak", "Suy yếu"
+    if prev_above_upper and not breakout:
+        return "false_breakout", "Phá vỡ giả"
+    if breakout and passes_adv and (vol_ratio is None or vol_ratio >= 1.15) and chg >= 0:
+        return "breakout", "Bứt phá"
+    if dist_upper is not None and dist_upper >= -0.05 and passes_adv and chg >= 0:
+        return "leader", "Dẫn dắt"
+    if dist_upper is not None and dist_upper >= -0.12:
+        return "accumulation", "Tích lũy"
+    return "weak", "Suy yếu"
 
 
 @dataclass
@@ -112,6 +205,7 @@ def build_snapshot(
     t = n - 1
 
     upper = bank.upper_ref(ctx.entry_window)[t]
+    prev_upper = bank.upper_ref(ctx.entry_window)[t - 1] if n >= 2 else np.full(m, np.nan)
     lower = bank.lower_ref(ctx.exit_window)[t]
     atr = bank.atr_ref(ctx.atr_period)[t]
     adv = bank.adv[t]
@@ -126,10 +220,18 @@ def build_snapshot(
 
     bar_date = pd.Timestamp(panel.dates[t])
     today = pd.Timestamp(now.date())
-    is_final = bool(bar_date < today) or session_of(now) == "closed"
+    sess = session_of(now)
+    is_final = bool(bar_date < today) or sess == "closed"
     has_new_session = bool(bar_date >= today)
 
     rows: list[dict[str, Any]] = []
+    phase_counts: dict[str, int] = {
+        "leader": 0,
+        "breakout": 0,
+        "accumulation": 0,
+        "false_breakout": 0,
+        "weak": 0,
+    }
     for j, sym in enumerate(panel.symbols):
         c = _finite(close[j])
         pc = _finite(prev_close[j])
@@ -137,15 +239,32 @@ def build_snapshot(
             continue
         chg = (c / pc - 1.0) if (pc and pc > 0) else 0.0
         u = _finite(upper[j])
+        pu = _finite(prev_upper[j])
         lo = _finite(lower[j])
         a = _finite(atr[j])
         a20 = _finite(adv[j])
         ce = _finite(ceiling[j])
         fl = _finite(floor[j])
         turnover = c * safe_float(volume[j])
+        vol_ratio = (turnover / a20) if (a20 and a20 > 0) else None
         at_ceiling = bool(ce and c >= ce - 1e-9)
         at_floor = bool(fl and c <= fl + 1e-9)
         breakout = bool(u and c > u)
+        prev_breakout = bool(pu and pc and pc > pu)
+        above_lower = bool(lo is None or c >= lo)
+        dist_upper = (c / u - 1.0) if u else None
+        passes_adv = bool(a20 is not None and a20 >= ctx.adv_min)
+        phase_key, phase_label = _classify_phase(
+            chg=chg,
+            breakout=breakout,
+            dist_upper=dist_upper,
+            above_lower=above_lower,
+            vol_ratio=vol_ratio,
+            passes_adv=passes_adv,
+            at_floor=at_floor,
+            prev_above_upper=prev_breakout,
+        )
+        phase_counts[phase_key] = phase_counts.get(phase_key, 0) + 1
         rows.append(
             {
                 "symbol": sym,
@@ -157,17 +276,20 @@ def build_snapshot(
                 "volume": int(safe_float(volume[j])),
                 "turnover_bn": round(turnover / 1e9, 3),
                 "adv20_bn": round((a20 or 0.0) / 1e9, 3),
-                "passes_adv": bool(a20 is not None and a20 >= ctx.adv_min),
+                "vol_ratio": round(vol_ratio, 2) if vol_ratio is not None else None,
+                "passes_adv": passes_adv,
                 "donchian_upper": round(u, 1) if u else None,
                 "donchian_lower": round(lo, 1) if lo else None,
-                "dist_to_upper_pct": round(c / u - 1.0, 5) if u else None,
+                "dist_to_upper_pct": round(dist_upper, 5) if dist_upper is not None else None,
                 "atr": round(a, 1) if a else None,
                 "atr_pct": round(a / c, 5) if a else None,
                 "at_ceiling": at_ceiling,
                 "at_floor": at_floor,
-                "signal_entry": bool(breakout and not at_ceiling and (a20 is not None and a20 >= ctx.adv_min) and bool(regime[j])),
+                "signal_entry": bool(breakout and not at_ceiling and passes_adv and bool(regime[j])),
                 "signal_exit": bool(lo and c < lo),
                 "above_upper": breakout,
+                "phase": phase_key,
+                "phase_label": phase_label,
                 "market_regime_bull": bool(regime[j]),
                 # Định cỡ Unit theo đúng công thức engine dùng
                 "unit_shares": int(_unit_shares(c, a, ctx) or 0),
@@ -246,15 +368,22 @@ def build_snapshot(
     return {
         "as_of": now.isoformat(timespec="seconds"),
         "as_of_utc": utc_now_iso(),
-        "session": session_of(now),
-        "session_label": SESSION_LABELS[session_of(now)],
-        "is_trading_day": now.weekday() < 5,
+        "session": sess,
+        "session_label": SESSION_LABELS[sess],
+        "checkpoint": nearest_checkpoint(now),
+        "checkpoints": list(SNAPSHOT_CHECKPOINTS),
+        "is_trading_day": is_trading_day(now),
+        "data_status": "live" if (has_new_session and not is_final and sess in ("morning", "afternoon", "atc")) else ("eod" if is_final else "stale"),
+        "data_type": "market_live" if not is_final else "market_eod",
+        "holdout_lock_from": "2025-01-01",
         "bar_date": str(bar_date.date()),
         "has_new_session": has_new_session,
         "is_final": is_final,
         "dataset_generated_at": dataset_generated_at,
         "universe_group": ctx.universe_group,
         "n_symbols": len(rows),
+        "phase_summary": phase_counts,
+        "research_context": RESEARCH_CONTEXT_P2_P13,
         "benchmark": bench_info,
         "breadth": {
             "up": int((changes > 0).sum()),

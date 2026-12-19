@@ -51,6 +51,7 @@ from dudu.snapshot import (
     build_snapshot,
     history_entry,
     session_of,
+    should_run_intraday,
     vn_now,
 )
 from dudu.utils import read_json, setup_logging, utc_now_iso, write_json
@@ -104,6 +105,7 @@ def main() -> int:
     ap.add_argument("--max-age-minutes", type=float, default=5.0)
     ap.add_argument("--refresh", action="store_true", help="Buộc tải lại toàn bộ")
     ap.add_argument("--offline", action="store_true", help="Chỉ đọc cache, không gọi mạng")
+    ap.add_argument("--skip-if-closed", action="store_true", help="Thoát sớm ngoài phiên, nghỉ trưa, cuối tuần hoặc ngày nghỉ lễ")
     ap.add_argument("--at", default=None, help="Mốc thời gian ISO để mô phỏng (mặc định: bây giờ)")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
@@ -112,6 +114,9 @@ def main() -> int:
     t0 = time.time()
 
     now = datetime.fromisoformat(args.at) if args.at else vn_now()
+    if args.skip_if_closed and not should_run_intraday(now):
+        log.info("Ngoài phiên giao dịch HOSE (%s | %s) — bỏ qua cập nhật.", now.isoformat(timespec="seconds"), SESSION_LABELS[session_of(now)])
+        return 0
     symbols = load_universe(args.group)
     log.info("Ảnh chụp %s | %s | %d mã", now.isoformat(timespec="seconds"), SESSION_LABELS[session_of(now)], len(symbols))
 
