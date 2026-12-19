@@ -136,7 +136,10 @@
         <div class="chart-wrap lg"><canvas id="chartPortfolio"></canvas></div>
         <div class="legend" id="legendPortfolio"></div>
         <p class="note" id="portfolioNote"></p>
-        <table class="data" id="benchCompare" style="margin-top:10px"></table>
+        <div class="mobile-scroll-hint">👈 Vuốt ngang để xem đủ cột 👉</div>
+        <div class="table-scroll sm" style="margin-top:10px">
+          <table class="data" id="benchCompare"></table>
+        </div>
       </div>
 
       <div class="grid c2" style="margin-top:16px">
@@ -237,14 +240,19 @@
       <div class="grid c2">
         <div class="card">
           <h3>Bộ tham số tốt nhất từ GA trên rổ mã</h3>
-          <table class="data" id="gaBasketTable"><tbody></tbody></table>
+          <div class="table-scroll sm">
+            <table class="data" id="gaBasketTable"><tbody></tbody></table>
+          </div>
         </div>
         <div class="card">
           <h3>So sánh trong mẫu và ngoài mẫu</h3>
-          <table class="data" id="gaCompareTable">
-            <thead><tr><th>Chỉ số (ngoài mẫu)</th><th>GA</th><th>Mặc định</th><th>Chênh lệch</th></tr></thead>
-            <tbody></tbody>
-          </table>
+          <div class="mobile-scroll-hint">👈 Vuốt ngang để xem đủ cột 👉</div>
+          <div class="table-scroll sm">
+            <table class="data" id="gaCompareTable">
+              <thead><tr><th>Chỉ số (ngoài mẫu)</th><th>GA</th><th>Mặc định</th><th>Chênh lệch</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
           <p class="note">Khoảng cách lớn giữa trong mẫu và ngoài mẫu là dấu hiệu overfitting; GA được đánh giá bằng chính khoảng cách này chứ không chỉ bằng điểm fitness.</p>
         </div>
       </div>
