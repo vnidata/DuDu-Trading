@@ -173,10 +173,25 @@ async function boot() {
 }
 
 /* ------------------------------ LIVE POLLING & ĐỒNG BỘ THỜI GIAN THỰC ------------------------------ */
-const POLL_CYCLE_SECONDS = 300; // 5 phút chu kỳ định kỳ
-const CI_PIPELINE_OFFSET_SECONDS = 30; // 30s độ trễ hoàn tất commit & deploy trên GitHub
+const MANUAL_REFRESH_COOLDOWN_MS = 10000; // Chống nhấn liên tục gây quá tải (10 giây)
+const STALE_THRESHOLD_MINUTES = 20; // Quá 20 phút trong phiên -> cảnh báo vàng (chậm)
+const VN_HOLIDAYS_SET = new Set([
+  // 2025
+  "2025-01-01", "2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30", "2025-01-31",
+  "2025-04-07", "2025-04-30", "2025-05-01", "2025-05-02", "2025-09-01", "2025-09-02",
+  // 2026
+  "2026-01-01", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20",
+  "2026-04-27", "2026-04-30", "2026-05-01", "2026-09-01", "2026-09-02",
+  // 2027
+  "2027-01-01", "2027-04-30", "2027-05-01", "2027-05-03", "2027-09-02",
+]);
+
 let isRefreshing = false;
+let liveFetchError = null;
+let lastManualRefreshMs = 0;
 let pollingTimer = null;
+let lastTargetKey = null;
+let toastTimer = null;
 
 function getVietnamNow() {
   const now = new Date();
@@ -184,23 +199,61 @@ function getVietnamNow() {
   return new Date(utc + 7 * 3600000);
 }
 
-function getMarketSessionInfo(vnDate) {
-  const day = vnDate.getDay(); // 0 = CN, 6 = T7
-  if (day === 0 || day === 6) {
-    return { isTrading: false, session: "holiday", label: "Cuối tuần", badge: "Cuối tuần", note: "Thị trường nghỉ giao dịch cuối tuần" };
-  }
-  const h = vnDate.getHours();
-  const m = vnDate.getMinutes();
-  const mins = h * 60 + m;
+function isoDateKey(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
-  if (mins < 525) { // Trước 08:45
-    return { isTrading: false, session: "pre_open", label: "Chưa mở cửa", badge: "Chưa mở", note: "Mở cửa lúc 09:00" };
+function isVnTradingDay(vnDate) {
+  const day = vnDate.getDay(); // 0 = CN, 6 = T7
+  return day !== 0 && day !== 6 && !VN_HOLIDAYS_SET.has(isoDateKey(vnDate));
+}
+
+function formatVnDateTime(isoStr) {
+  if (!isoStr) return "—";
+  const ms = Date.parse(isoStr);
+  if (Number.isNaN(ms)) return String(isoStr).slice(0, 16).replace("T", " ");
+  const vn = new Date(ms + 7 * 3600000);
+  const y = vn.getUTCFullYear();
+  const mo = String(vn.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(vn.getUTCDate()).padStart(2, "0");
+  const h = String(vn.getUTCHours()).padStart(2, "0");
+  const mi = String(vn.getUTCMinutes()).padStart(2, "0");
+  return `${h}:${mi} · ${d}/${mo}/${y}`;
+}
+
+function formatVnWallDate(vnDate) {
+  const y = vnDate.getFullYear();
+  const mo = String(vnDate.getMonth() + 1).padStart(2, "0");
+  const d = String(vnDate.getDate()).padStart(2, "0");
+  const h = String(vnDate.getHours()).padStart(2, "0");
+  const mi = String(vnDate.getMinutes()).padStart(2, "0");
+  return `${h}:${mi} · ${d}/${mo}/${y}`;
+}
+
+function getMarketSessionInfo(vnDate) {
+  if (!isVnTradingDay(vnDate)) {
+    const isWeekend = vnDate.getDay() === 0 || vnDate.getDay() === 6;
+    return {
+      isTrading: false,
+      session: "holiday",
+      label: isWeekend ? "Cuối tuần" : "Nghỉ lễ",
+      badge: isWeekend ? "Cuối tuần" : "Ngày nghỉ lễ",
+      note: isWeekend ? "Thị trường nghỉ giao dịch cuối tuần" : "Thị trường nghỉ lễ HOSE",
+    };
   }
-  if (mins < 540) { // 08:45 - 09:00: ATO
-    return { isTrading: true, session: "ato", label: "ATO", badge: "ATO", note: "Khớp lệnh định kỳ mở cửa (08:45 - 09:00)" };
+  const mins = vnDate.getHours() * 60 + vnDate.getMinutes();
+
+  if (mins < 540) { // Trước 09:00
+    return { isTrading: false, session: "pre_open", label: "Chưa mở cửa", badge: "Chưa mở", note: "Mở cửa ATO lúc 09:00" };
   }
-  if (mins < 690) { // 09:00 - 11:30: Phiên sáng
-    return { isTrading: true, session: "morning", label: "Live", badge: "Phiên sáng", note: "Khớp lệnh liên tục phiên sáng (09:00 - 11:30)" };
+  if (mins < 555) { // 09:00 - 09:15: ATO
+    return { isTrading: true, session: "ato", label: "ATO", badge: "ATO", note: "Khớp lệnh định kỳ mở cửa (09:00 - 09:15)" };
+  }
+  if (mins < 690) { // 09:15 - 11:30: Phiên sáng
+    return { isTrading: true, session: "morning", label: "Live", badge: "Phiên sáng", note: "Khớp lệnh liên tục phiên sáng (09:15 - 11:30)" };
   }
   if (mins < 780) { // 11:30 - 13:00: Nghỉ trưa
     return { isTrading: false, session: "lunch", label: "Nghỉ trưa", badge: "Nghỉ trưa", note: "Tạm nghỉ trưa — Phiên chiều mở lúc 13:00" };
@@ -211,35 +264,102 @@ function getMarketSessionInfo(vnDate) {
   if (mins < 885) { // 14:30 - 14:45: ATC
     return { isTrading: true, session: "atc", label: "ATC", badge: "ATC", note: "Khớp lệnh định kỳ đóng cửa (14:30 - 14:45)" };
   }
-  if (mins < 900) { // 14:45 - 15:00: Chờ chốt
+  if (mins < 900) { // 14:45 - 15:00: Thỏa thuận
     return { isTrading: false, session: "closing", label: "Chờ chốt", badge: "Thỏa thuận", note: "Thoả thuận cuối phiên & chốt ngày" };
   }
-  return { isTrading: false, session: "closed", label: "Chốt phiên", badge: "Đã đóng", note: "Phiên giao dịch đã kết thúc" };
+  return { isTrading: false, session: "closed", label: "Đóng cửa", badge: "Đã đóng", note: "Phiên giao dịch đã kết thúc" };
 }
 
-function getTargetRefreshTimestamp() {
-  const now = Date.now();
-  const periodMs = POLL_CYCLE_SECONDS * 1000;
-  const offsetMs = CI_PIPELINE_OFFSET_SECONDS * 1000;
-  // Căn chuẩn theo chu kỳ 5 phút thực tế của đồng hồ, giữ nguyên khi F5 / load lại trang
-  const slot = Math.floor((now - offsetMs) / periodMs);
-  return (slot + 1) * periodMs + offsetMs;
+function getNextScheduledUpdate(vnDate) {
+  // Khớp lịch thực tế GitHub Actions (.github/workflows/update-data.yml):
+  // 10 phút/lần trong phiên sáng/chiều + các mốc 09:45, 11:30, 15:00 (UTC+7)
+  const slots = [
+    [9,0],[9,10],[9,20],[9,30],[9,40],[9,45],[9,50],
+    [10,0],[10,10],[10,20],[10,30],[10,40],[10,50],
+    [11,0],[11,10],[11,20],[11,30],
+    [13,0],[13,10],[13,20],[13,30],[13,40],[13,50],
+    [14,0],[14,10],[14,20],[14,30],[14,40],[14,50],
+    [15,0],
+  ];
+  if (isVnTradingDay(vnDate)) {
+    for (const [h, m] of slots) {
+      const cand = new Date(vnDate.getFullYear(), vnDate.getMonth(), vnDate.getDate(), h, m, 0, 0);
+      if (cand.getTime() > vnDate.getTime()) return cand;
+    }
+  }
+  const nxt = new Date(vnDate.getFullYear(), vnDate.getMonth(), vnDate.getDate() + 1, 9, 0, 0, 0);
+  for (let i = 0; i < 15; i++) {
+    if (isVnTradingDay(nxt)) return nxt;
+    nxt.setDate(nxt.getDate() + 1);
+  }
+  return nxt;
 }
 
-function getRemainingSeconds() {
-  const target = getTargetRefreshTimestamp();
-  const diff = Math.round((target - Date.now()) / 1000);
-  return Math.max(0, diff);
+function showRefreshToast(msg, kind = "ok") {
+  const t = el("refreshToast");
+  if (!t) return;
+  t.className = "refresh-toast " + kind;
+  t.textContent = msg;
+  t.style.display = "block";
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = "none"; }, 6000);
 }
 
-async function refreshSnapshotData() {
+function snapshotVersionKey(snap) {
+  if (!snap) return "";
+  return [snap.bar_date || "", snap.as_of || "", snap.pipeline_updated_at || snap.as_of_utc || ""].join("|");
+}
+
+function renderTimestampStrip() {
+  const s = state.snapshot;
+  const tsMarket = el("tsMarketData");
+  const tsPipe = el("tsPipelineUpdated");
+  const tsNext = el("tsNextUpdate");
+  const vnNow = getVietnamNow();
+  const nextDt = getNextScheduledUpdate(vnNow);
+
+  if (tsMarket) {
+    if (s && s.market_data_at) {
+      tsMarket.textContent = formatVnDateTime(s.market_data_at) + (s.is_final ? " (chốt)" : "");
+    } else if (s && s.bar_date) {
+      tsMarket.textContent = s.is_final
+        ? `15:00 · ${s.bar_date.split("-").reverse().join("/")} (chốt)`
+        : formatVnDateTime(s.as_of);
+    } else {
+      tsMarket.textContent = "—";
+    }
+  }
+  if (tsPipe) {
+    const pSrc = s ? (s.pipeline_updated_at || s.as_of_utc || s.as_of) : null;
+    tsPipe.textContent = pSrc ? formatVnDateTime(pSrc) : "—";
+  }
+  if (tsNext) {
+    tsNext.textContent = formatVnWallDate(nextDt);
+  }
+}
+
+async function refreshSnapshotData(opts = {}) {
+  const manual = Boolean(opts && opts.manual);
   if (isRefreshing) return;
-  isRefreshing = true;
 
-  const pillText = el("liveStatusText");
+  if (manual) {
+    const since = Date.now() - lastManualRefreshMs;
+    if (lastManualRefreshMs > 0 && since < MANUAL_REFRESH_COOLDOWN_MS) {
+      const wait = Math.ceil((MANUAL_REFRESH_COOLDOWN_MS - since) / 1000);
+      showRefreshToast(`Vui lòng chờ ${wait} giây trước khi cập nhật lại.`, "warn");
+      return;
+    }
+    lastManualRefreshMs = Date.now();
+  }
+
+  isRefreshing = true;
+  const prevKey = snapshotVersionKey(state.snapshot);
   const btn = el("btnManualRefresh");
-  if (pillText) pillText.textContent = "Đang tải…";
-  if (btn) btn.classList.add("spinning");
+  if (btn) {
+    btn.classList.add("spinning");
+    btn.disabled = true;
+  }
+  updateCountdownDisplay();
 
   try {
     const bust = "?_t=" + Date.now();
@@ -248,27 +368,45 @@ async function refreshSnapshotData() {
       loadJSON("data/snapshot_history.json" + bust),
       loadJSON("data/meta.json" + bust).catch(() => null),
     ]);
-    if (snap) {
-      state.snapshot = snap;
-      if (Array.isArray(hist)) state.snapHistory = hist;
-      if (meta) {
-        state.meta = meta;
-        fillHeader();
-      }
-      renderSnapshot();
-      renderPhaseSummary();
-      renderResearchP2P13();
-      renderRecommendations();
-      renderAdvisors();
+
+    if (!snap || !snap.as_of) {
+      liveFetchError = "Không tải được dữ liệu snapshot từ máy chủ";
+      if (manual) showRefreshToast("Cập nhật thất bại: không nhận được dữ liệu hợp lệ từ máy chủ.", "error");
+      return;
     }
-    try {
-      localStorage.setItem("dudu_last_refresh", Date.now().toString());
-    } catch (_) {}
+
+    liveFetchError = null;
+    const newKey = snapshotVersionKey(snap);
+    const hasNewData = newKey !== prevKey;
+
+    state.snapshot = snap;
+    if (Array.isArray(hist)) state.snapHistory = hist;
+    if (meta) {
+      state.meta = meta;
+      fillHeader();
+    }
+    renderSnapshot();
+    renderPhaseSummary();
+    renderResearchP2P13();
+    renderRecommendations();
+    renderAdvisors();
+    renderTimestampStrip();
+
+    if (hasNewData) {
+      showRefreshToast(`Đã cập nhật dữ liệu mới (phiên ${snap.bar_date || "—"}, lúc ${formatVnDateTime(snap.pipeline_updated_at || snap.as_of)}).`, "ok");
+    } else if (manual) {
+      showRefreshToast(`Chưa có dữ liệu mới từ máy chủ (dữ liệu hiện tại: ${formatVnDateTime(snap.as_of)}).`, "warn");
+    }
   } catch (err) {
+    liveFetchError = err ? String(err.message || err) : "Lỗi kết nối mạng";
     console.warn("Lỗi refresh snapshot:", err);
+    if (manual) showRefreshToast("Cập nhật thất bại do mất kết nối hoặc lỗi API.", "error");
   } finally {
     isRefreshing = false;
-    if (btn) btn.classList.remove("spinning");
+    if (btn) {
+      btn.classList.remove("spinning");
+      btn.disabled = false;
+    }
     updateCountdownDisplay();
   }
 }
@@ -276,6 +414,13 @@ async function refreshSnapshotData() {
 function updateCountdownDisplay() {
   const vnNow = getVietnamNow();
   const sess = getMarketSessionInfo(vnNow);
+  const nextDt = getNextScheduledUpdate(vnNow);
+  const remSec = Math.max(0, Math.round((nextDt.getTime() - vnNow.getTime()) / 1000));
+  const m = Math.floor(remSec / 60);
+  const s = remSec % 60;
+  const cdStr = remSec >= 3600
+    ? `${Math.floor(remSec / 3600)}g${String(Math.floor((remSec % 3600) / 60)).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 
   const pill = el("livePill");
   const pillText = el("liveStatusText");
@@ -284,43 +429,53 @@ function updateCountdownDisplay() {
 
   if (!pill || !cd) return;
 
-  // Cập nhật class trạng thái cho pill
-  pill.className = "live-status-pill " + sess.session;
+  // Tính tuổi dữ liệu pipeline (phút)
+  const snapAgeMin = (() => {
+    const src = state.snapshot ? (state.snapshot.pipeline_updated_at || state.snapshot.as_of_utc || state.snapshot.as_of) : null;
+    if (!src) return NaN;
+    const ms = Date.parse(src);
+    return Number.isNaN(ms) ? NaN : (Date.now() - ms) / 60000;
+  })();
+
+  let stateClass = "state-closed";
+  let label = sess.label;
+  let tooltip = sess.note;
 
   if (isRefreshing) {
-    if (pillText) pillText.textContent = "Đang tải…";
-    cd.textContent = "…";
-    if (nextRef) nextRef.textContent = "Đang đồng bộ dữ liệu…";
-    return;
-  }
-
-  if (sess.isTrading) {
-    // Trong phiên giao dịch: đếm ngược chu kỳ 5 phút đồng bộ theo đồng hồ
-    const rem = getRemainingSeconds();
-    const m = Math.floor(rem / 60);
-    const s = rem % 60;
-    const str = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-
-    if (pillText) pillText.textContent = sess.label;
-    cd.textContent = str;
-    cd.style.display = "inline";
-    if (nextRef) nextRef.textContent = `Làm mới sau: ${str}`;
-    pill.title = `${sess.note} · Đồng bộ tự động sau ${str}. Nhấn 🔄 để tải ngay`;
-  } else if (sess.session === "lunch") {
-    // Nghỉ trưa: thông báo phiên chiều lúc 13:00
-    if (pillText) pillText.textContent = "Nghỉ trưa";
-    cd.textContent = "13:00 mở";
-    cd.style.display = "inline";
-    if (nextRef) nextRef.textContent = "Phiên chiều: 13:00";
-    pill.title = "Thị trường nghỉ trưa (11:30 - 13:00). Nhấn 🔄 để làm mới thủ công.";
+    stateClass = "state-loading";
+    label = "Đang tải";
+    tooltip = "Đang kiểm tra và tải dữ liệu mới từ máy chủ…";
+  } else if (liveFetchError) {
+    stateClass = "state-error";
+    label = "Lỗi mạng";
+    tooltip = `${liveFetchError}. Nhấn 🔄 để thử lại.`;
+  } else if (sess.isTrading) {
+    if (Number.isFinite(snapAgeMin) && snapAgeMin > STALE_THRESHOLD_MINUTES) {
+      stateClass = "state-stale";
+      label = "Chậm";
+      tooltip = `Dữ liệu cách đây ${Math.round(snapAgeMin)} phút. Tự kiểm tra lại sau ${cdStr}.`;
+    } else {
+      stateClass = "state-live";
+      label = sess.label;
+      tooltip = `${sess.note} · Cập nhật tiếp theo sau ${cdStr}.`;
+    }
   } else {
-    // Ngoài giờ giao dịch hoặc cuối tuần
-    if (pillText) pillText.textContent = sess.label;
-    cd.textContent = "15:00 chốt";
-    cd.style.display = "inline";
-    if (nextRef) nextRef.textContent = `Trạng thái: ${sess.label}`;
-    pill.title = `${sess.note}. Nhấn 🔄 để làm mới thủ công.`;
+    stateClass = sess.session === "lunch" ? "state-loading" : "state-closed";
+    label = sess.label;
+    tooltip = `${sess.note} · Mốc kế tiếp: ${formatVnWallDate(nextDt)} (UTC+7).`;
   }
+
+  pill.className = "live-status-pill " + stateClass;
+  if (pillText) pillText.textContent = label;
+  cd.textContent = isRefreshing ? "…" : (sess.isTrading ? cdStr : formatVnWallDate(nextDt).slice(0, 5));
+  cd.style.display = "inline";
+  pill.title = tooltip;
+  if (nextRef) {
+    nextRef.textContent = sess.isTrading
+      ? `Cập nhật tiếp theo: ${cdStr}`
+      : `Kế tiếp: ${formatVnWallDate(nextDt)}`;
+  }
+  renderTimestampStrip();
 }
 
 function initLivePolling() {
@@ -329,29 +484,25 @@ function initLivePolling() {
   const btn = el("btnManualRefresh");
   if (btn) {
     btn.addEventListener("click", () => {
-      refreshSnapshotData();
+      refreshSnapshotData({ manual: true });
     });
   }
 
-  if (pollingTimer) {
-    clearInterval(pollingTimer);
-  }
-
-  let lastCheckedSlot = Math.floor((Date.now() - CI_PIPELINE_OFFSET_SECONDS * 1000) / (POLL_CYCLE_SECONDS * 1000));
+  if (pollingTimer) clearInterval(pollingTimer);
+  lastTargetKey = getNextScheduledUpdate(getVietnamNow()).getTime();
 
   pollingTimer = setInterval(() => {
     const vnNow = getVietnamNow();
     const sess = getMarketSessionInfo(vnNow);
+    const curTargetKey = getNextScheduledUpdate(vnNow).getTime();
 
     updateCountdownDisplay();
 
-    // Chỉ tự động fetch khi đang trong phiên giao dịch
-    if (sess.isTrading) {
-      const now = Date.now();
-      const currentSlot = Math.floor((now - CI_PIPELINE_OFFSET_SECONDS * 1000) / (POLL_CYCLE_SECONDS * 1000));
-      if (currentSlot > lastCheckedSlot) {
-        lastCheckedSlot = currentSlot;
-        refreshSnapshotData();
+    // Khi đồng hồ vượt qua mốc kế tiếp (về 00:00) trong phiên -> tự kiểm tra dữ liệu mới
+    if (curTargetKey > lastTargetKey) {
+      lastTargetKey = curTargetKey;
+      if (sess.isTrading) {
+        refreshSnapshotData({ manual: false });
       }
     }
   }, 1000);

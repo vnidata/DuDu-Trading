@@ -114,6 +114,35 @@ def should_run_intraday(dt: datetime, grace_minutes: int = 10) -> bool:
     return (morning_start <= mins <= morning_end) or (afternoon_start <= mins <= afternoon_end)
 
 
+def next_scheduled_update(dt: datetime) -> datetime:
+    """Tính mốc cập nhật tự động kế tiếp theo đúng lịch HOSE (giờ VN, UTC+7)."""
+    cur = dt.astimezone(VN_TZ)
+    # Các mốc phút trong ngày giao dịch (khớp update-data.yml: 10p/lần + 09:45, 11:30, 15:00)
+    slots: list[tuple[int, int]] = []
+    for h in (9, 10, 11):
+        for m in (0, 10, 20, 30, 40, 45 if h == 9 else 50, 50):
+            if h == 11 and m > 30:
+                continue
+            slots.append((h, m))
+    for h in (13, 14):
+        for m in (0, 10, 20, 30, 40, 50):
+            slots.append((h, m))
+    slots.append((15, 0))
+    slots = sorted(set(slots))
+
+    if is_trading_day(cur):
+        for h, m in slots:
+            cand = cur.replace(hour=h, minute=m, second=0, microsecond=0)
+            if cand > cur:
+                return cand
+
+    # Tìm ngày giao dịch kế tiếp lúc 09:00 VN
+    nxt = (cur + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    for _ in range(15):
+        if is_trading_day(nxt):
+            return nxt
+        nxt = nxt + timedelta(days=1)
+    return nxt
 def nearest_checkpoint(dt: datetime, tolerance_minutes: int = 10) -> str | None:
     """Trả về mốc checkpoint HOSE gần nhất nếu nằm trong sai số cho phép."""
     mins = dt.hour * 60 + dt.minute
@@ -365,9 +394,20 @@ def build_snapshot(
     except Exception as exc:
         pass
 
+    market_data_at = (
+        f"{bar_date.date().isoformat()}T15:00:00+07:00"
+        if is_final
+        else now.astimezone(VN_TZ).isoformat(timespec="seconds")
+    )
+    pipeline_updated_at = now.astimezone(VN_TZ).isoformat(timespec="seconds")
+    next_update_at = next_scheduled_update(now).isoformat(timespec="seconds")
+
     return {
         "as_of": now.isoformat(timespec="seconds"),
         "as_of_utc": utc_now_iso(),
+        "market_data_at": market_data_at,
+        "pipeline_updated_at": pipeline_updated_at,
+        "next_update_at": next_update_at,
         "session": sess,
         "session_label": SESSION_LABELS[sess],
         "checkpoint": nearest_checkpoint(now),

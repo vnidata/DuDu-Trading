@@ -72,9 +72,24 @@
       <div class="session-header-row">
         <h2>Phiên giao dịch <span id="snapBadge"></span></h2>
         <div class="session-poll-status" id="sessionPollStatus">
-          <span class="badge muted" id="snapNextRefresh">Làm mới sau: 05:00</span>
+          <span class="badge muted" id="snapNextRefresh">Cập nhật tiếp theo: —</span>
         </div>
       </div>
+      <div class="time-strip" id="timeStrip">
+        <div class="time-cell">
+          <span class="tc-label">Dữ liệu thị trường đến</span>
+          <b class="tc-val" id="tsMarketData">—</b>
+        </div>
+        <div class="time-cell">
+          <span class="tc-label">Hệ thống cập nhật</span>
+          <b class="tc-val" id="tsPipelineUpdated">—</b>
+        </div>
+        <div class="time-cell">
+          <span class="tc-label">Cập nhật tiếp theo (UTC+7)</span>
+          <b class="tc-val" id="tsNextUpdate">—</b>
+        </div>
+      </div>
+      <div id="refreshToast" class="refresh-toast" style="display:none" role="status" aria-live="polite"></div>
       <div id="snapWarn"></div>
       <div class="grid c4" id="snapKpi"></div>
       <p class="note" id="snapNote"></p>
