@@ -134,6 +134,9 @@ async function boot() {
   state.liquidity = (liquidity && liquidity.symbols) ? liquidity.symbols : (Array.isArray(liquidity) ? liquidity : []);
   state.coverage = (liquidity && liquidity.coverage) ? liquidity.coverage : null;
   state.snapshot = snapshot || null;
+  if (snapshot && snapshot.as_of) {
+    lastCheckedAtIso = new Date().toISOString();
+  }
   state.snapHistory = Array.isArray(snapHistory) ? snapHistory : [];
   state.tradesData = tradesData || null;
   state.advisorsSummary = advisorsSummary || [];
@@ -362,7 +365,23 @@ function renderTimestampStrip(cdStrOverride = null) {
     tsChecked.textContent = lastCheckedAtIso ? formatVnDateTime(lastCheckedAtIso, true) : "Chưa kiểm tra";
   }
   if (tsLatency) {
-    if (s && typeof s.data_latency_seconds === "number") {
+    if (s && s.market_data_at && s.data_resolution === "intraday_1m") {
+      const mMs = Date.parse(s.market_data_at);
+      const nowAgeSec = Number.isNaN(mMs) ? null : Math.max(0, Math.round((Date.now() - mMs) / 1000));
+      const snapLatSec = typeof s.data_latency_seconds === "number" ? s.data_latency_seconds : null;
+      if (sess.isTrading && nowAgeSec !== null) {
+        tsLatency.textContent = (snapLatSec !== null && nowAgeSec > snapLatSec + 120)
+          ? `${formatLatency(nowAgeSec)} (lúc chụp: ${formatLatency(snapLatSec)})`
+          : formatLatency(nowAgeSec);
+        tsLatency.className = "tc-val " + (nowAgeSec > STALE_THRESHOLD_MINUTES * 60 ? "neg" : "pos");
+      } else if (snapLatSec !== null) {
+        tsLatency.textContent = `${formatLatency(snapLatSec)} (lúc chụp)`;
+        tsLatency.className = "tc-val";
+      } else {
+        tsLatency.textContent = "—";
+        tsLatency.className = "tc-val";
+      }
+    } else if (s && typeof s.data_latency_seconds === "number") {
       tsLatency.textContent = formatLatency(s.data_latency_seconds);
       tsLatency.className = "tc-val " + (s.data_latency_seconds > STALE_THRESHOLD_MINUTES * 60 ? "neg" : "pos");
     } else if (s && isSnapshotFromOlderSession(s, vnNow) && sess.isTrading) {
