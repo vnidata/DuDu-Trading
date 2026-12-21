@@ -30,8 +30,8 @@ from .utils import safe_float, utc_now_iso
 
 VN_TZ = timezone(timedelta(hours=7))
 
-# Các mốc snapshot chính trong phiên HOSE (giờ Việt Nam, UTC+7)
-SNAPSHOT_CHECKPOINTS = ("09:45", "10:00", "11:30", "13:30", "14:00", "15:00")
+# Các mốc snapshot cố định trong phiên HOSE (giờ Việt Nam, UTC+7)
+SNAPSHOT_CHECKPOINTS = ("10:30", "11:30", "13:30", "14:00", "15:00")
 
 # Lịch nghỉ lễ công bố HOSE cơ bản (2025-2027). Mở rộng khi Sở công bố lịch năm mới.
 VN_HOLIDAYS = frozenset({
@@ -115,20 +115,9 @@ def should_run_intraday(dt: datetime, grace_minutes: int = 10) -> bool:
 
 
 def next_scheduled_update(dt: datetime) -> datetime:
-    """Tính mốc cập nhật tự động kế tiếp theo đúng lịch HOSE (giờ VN, UTC+7)."""
+    """Tính mốc cập nhật tự động kế tiếp theo đúng lịch cố định HOSE (giờ VN, UTC+7)."""
     cur = dt.astimezone(VN_TZ)
-    # Các mốc phút trong ngày giao dịch (khớp update-data.yml: 10p/lần + 09:45, 11:30, 15:00)
-    slots: list[tuple[int, int]] = []
-    for h in (9, 10, 11):
-        for m in (0, 10, 20, 30, 40, 45 if h == 9 else 50, 50):
-            if h == 11 and m > 30:
-                continue
-            slots.append((h, m))
-    for h in (13, 14):
-        for m in (0, 10, 20, 30, 40, 50):
-            slots.append((h, m))
-    slots.append((15, 0))
-    slots = sorted(set(slots))
+    slots = [tuple(map(int, cp.split(":"))) for cp in SNAPSHOT_CHECKPOINTS]
 
     if is_trading_day(cur):
         for h, m in slots:
@@ -136,8 +125,9 @@ def next_scheduled_update(dt: datetime) -> datetime:
             if cand > cur:
                 return cand
 
-    # Tìm ngày giao dịch kế tiếp lúc 09:00 VN
-    nxt = (cur + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    # Tìm ngày giao dịch kế tiếp tại mốc đầu tiên (10:30 VN)
+    first_h, first_m = slots[0]
+    nxt = (cur + timedelta(days=1)).replace(hour=first_h, minute=first_m, second=0, microsecond=0)
     for _ in range(15):
         if is_trading_day(nxt):
             return nxt
@@ -477,7 +467,7 @@ def build_snapshot(
         data_status = "stale"
     elif sym_dates_fresh < min_fresh_required:
         data_status = "partial"
-    elif data_latency_seconds is not None and data_latency_seconds > 15 * 60:
+    elif data_latency_seconds is not None and data_latency_seconds > 75 * 60:
         data_status = "stale"
     elif has_new_session and not is_final:
         data_status = "live"

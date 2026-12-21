@@ -174,7 +174,7 @@ async function boot() {
 
 /* ------------------------------ LIVE POLLING & ĐỒNG BỘ THỜI GIAN THỰC ------------------------------ */
 const MANUAL_REFRESH_COOLDOWN_MS = 10000; // Chống nhấn liên tục gây quá tải (10 giây)
-const STALE_THRESHOLD_MINUTES = 15; // Ngưỡng trễ dựa trên chu kỳ 10 phút + độ trễ nguồn (~5 phút)
+const STALE_THRESHOLD_MINUTES = 75; // Ngưỡng trễ dựa trên lịch cố định 10:30, 11:30, 13:30, 14:00, 15:00 (+15p buffer)
 const VN_HOLIDAYS_SET = new Set([
   // 2025
   "2025-01-01", "2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30", "2025-01-31",
@@ -279,15 +279,14 @@ function getMarketSessionInfo(vnDate) {
 }
 
 function getNextScheduledUpdate(vnDate) {
-  // Khớp lịch thực tế GitHub Actions (.github/workflows/update-data.yml):
-  // 10 phút/lần trong phiên sáng/chiều + các mốc 09:45, 11:30, 15:00 (UTC+7)
+  // Khớp lịch cố định GitHub Actions (.github/workflows/update-data.yml):
+  // 10:30, 11:30, 13:30, 14:00, 15:00 (UTC+7)
   const slots = [
-    [9,0],[9,10],[9,20],[9,30],[9,40],[9,45],[9,50],
-    [10,0],[10,10],[10,20],[10,30],[10,40],[10,50],
-    [11,0],[11,10],[11,20],[11,30],
-    [13,0],[13,10],[13,20],[13,30],[13,40],[13,50],
-    [14,0],[14,10],[14,20],[14,30],[14,40],[14,50],
-    [15,0],
+    [10, 30],
+    [11, 30],
+    [13, 30],
+    [14, 0],
+    [15, 0],
   ];
   if (isVnTradingDay(vnDate)) {
     for (const [h, m] of slots) {
@@ -295,7 +294,8 @@ function getNextScheduledUpdate(vnDate) {
       if (cand.getTime() > vnDate.getTime()) return cand;
     }
   }
-  const nxt = new Date(vnDate.getFullYear(), vnDate.getMonth(), vnDate.getDate() + 1, 9, 0, 0, 0);
+  const [firstH, firstM] = slots[0];
+  const nxt = new Date(vnDate.getFullYear(), vnDate.getMonth(), vnDate.getDate() + 1, firstH, firstM, 0, 0);
   for (let i = 0; i < 15; i++) {
     if (isVnTradingDay(nxt)) return nxt;
     nxt.setDate(nxt.getDate() + 1);
@@ -691,7 +691,7 @@ function renderSnapshot() {
     `${fmtPct(s.liquidity.adv_pass_share, 0)} số mã đạt ngưỡng thanh khoản · ` +
     `${fmtInt(s.signals.n_above_upper)} mã đang trên đỉnh ${state.meta?.config?.strategy?.entry_window ?? 55} phiên · ` +
     `${fmtInt(s.signals.n_regime_bull)} mã có chỉ số chung trên SMA200. ` +
-    `Số liệu phiên được làm mới 6 lần mỗi ngày giao dịch: 09:45, 10:00, 11:30, 13:30, 14:00, 15:00.`;
+    `Số liệu phiên được làm mới cố định 5 mốc mỗi ngày giao dịch: 10:30, 11:30, 13:30, 14:00, 15:00.`;
 
   renderSnapIntraday();
   renderSnapTables(s);

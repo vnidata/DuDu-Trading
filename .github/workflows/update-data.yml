@@ -1,21 +1,22 @@
 name: Cập nhật dữ liệu tự động trong phiên
 
-# Cập nhật dữ liệu trong phiên giao dịch HOSE (giờ Việt Nam, UTC+7).
-# Tự động tạm dừng ngoài phiên, nghỉ trưa, cuối tuần và ngày nghỉ lễ HOSE
-# thông qua cờ --skip-if-closed trong scripts/snapshot.py.
+# Cập nhật dữ liệu cố định 5 mốc mỗi ngày giao dịch HOSE (giờ Việt Nam, UTC+7).
+# Tự động tạm dừng ngoài phiên, cuối tuần và ngày nghỉ lễ HOSE thông qua --skip-if-closed.
 #
-#   Chu kỳ 10 phút: 09:00-11:30 VN (02:00-04:30 UTC) & 13:00-15:00 VN (06:00-08:00 UTC)
-#   Các mốc snapshot bắt buộc: 09:45, 10:00, 11:30, 13:30, 14:00, 15:00 VN
-#   Mốc 15:00 VN (08:00 UTC): chốt phiên & chạy pipeline nghiên cứu đầy đủ (GA + walk-forward)
-#   Mốc 05:00 VN thứ Bảy (22:00 UTC thứ Sáu): bản làm sâu cuối tuần
+#   10:30 VN = 03:30 UTC (T2 - T6)
+#   11:30 VN = 04:30 UTC (T2 - T6)
+#   13:30 VN = 06:30 UTC (T2 - T6)
+#   14:00 VN = 07:00 UTC (T2 - T6)
+#   15:00 VN = 08:00 UTC (T2 - T6) -> chốt phiên & pipeline nghiên cứu đầy đủ
+#   05:00 VN thứ Bảy = 22:00 UTC thứ Sáu -> bản làm sâu cuối tuần
 
 on:
   schedule:
-    - cron: "*/10 2-4 * * 1-5"   # Phiên sáng (09:00-11:50 VN; tự bỏ qua sau 11:40)
-    - cron: "*/10 6-7 * * 1-5"   # Phiên chiều (13:00-14:50 VN)
-    - cron: "45 2 * * 1-5"       # Mốc 09:45 VN
-    - cron: "30 4 * * 1-5"       # Mốc 11:30 VN
-    - cron: "0 8 * * 1-5"        # Mốc 15:00 VN -> chốt phiên & pipeline đầy đủ
+    - cron: "30 3 * * 1-5"       # 10:30 VN
+    - cron: "30 4 * * 1-5"       # 11:30 VN
+    - cron: "30 6 * * 1-5"       # 13:30 VN
+    - cron: "0 7 * * 1-5"        # 14:00 VN
+    - cron: "0 8 * * 1-5"        # 15:00 VN -> chốt phiên & pipeline đầy đủ
     - cron: "0 22 * * 5"         # 05:00 VN thứ Bảy -> bản làm sâu cuối tuần
   workflow_dispatch:
     inputs:

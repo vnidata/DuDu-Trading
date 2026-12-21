@@ -256,8 +256,8 @@ def test_intraday_live_meta_and_latency():
     assert snap["benchmark_vn30"]["close"] == 1730.5
     assert snap["data_status"] == "live" if now.weekday() < 5 else "closed"
 
-    # Nếu trễ > 15 phút -> bắt buộc 'stale'
-    late_now = datetime(bar_date.year, bar_date.month, bar_date.day, 10, 30, 0, tzinfo=VN_TZ)
+    # Nếu trễ > 75 phút trong phiên đang mở (11:29 vs 10:09:48 = 79 phút) -> bắt buộc 'stale'
+    late_now = datetime(bar_date.year, bar_date.month, bar_date.day, 11, 29, 0, tzinfo=VN_TZ)
     snap_late = build_snapshot(
         b,
         SnapshotContext(),
@@ -290,6 +290,10 @@ def test_trading_day_and_schedule_boundaries():
     assert should_run_intraday(vn(2026, 12, 21, 9, 42)) is True
     assert should_run_intraday(vn(2026, 12, 21, 12, 0)) is False
     assert should_run_intraday(vn(2026, 9, 2, 10, 0)) is False
-    assert next_scheduled_update(vn(2026, 12, 21, 9, 42)).strftime("%H:%M") == "09:45"
-    assert next_scheduled_update(vn(2026, 12, 21, 12, 0)).strftime("%H:%M") == "13:00"
-    assert next_scheduled_update(vn(2026, 9, 2, 10, 0)).strftime("%Y-%m-%d %H:%M") == "2026-09-03 09:00"
+    assert next_scheduled_update(vn(2026, 12, 21, 9, 42)).strftime("%H:%M") == "10:30"
+    assert next_scheduled_update(vn(2026, 12, 21, 11, 0)).strftime("%H:%M") == "11:30"
+    assert next_scheduled_update(vn(2026, 12, 21, 12, 0)).strftime("%H:%M") == "13:30"
+    assert next_scheduled_update(vn(2026, 12, 21, 13, 45)).strftime("%H:%M") == "14:00"
+    assert next_scheduled_update(vn(2026, 12, 21, 14, 30)).strftime("%H:%M") == "15:00"
+    assert next_scheduled_update(vn(2026, 12, 21, 16, 0)).strftime("%Y-%m-%d %H:%M") == "2026-12-22 10:30"
+    assert next_scheduled_update(vn(2026, 9, 2, 10, 0)).strftime("%Y-%m-%d %H:%M") == "2026-09-03 10:30"
