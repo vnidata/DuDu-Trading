@@ -426,7 +426,8 @@ function openLiveDetailModal() {
       ${vn30 ? `<div class="diagnosis-box"><div class="lbl">VN30</div><div class="val">${fmtNum(vn30.close, 2)} (${fmtPct(vn30.change_pct, 2)})</div></div>` : ""}
       <div class="diagnosis-box"><div class="lbl">HoldoutLock</div><div class="val">${esc(s?.holdout_lock_from || "2025-01-01")}</div></div>
     </div>
-    <p class="note" style="margin-top:0"><b>Kiến trúc nút "Kiểm tra dữ liệu":</b> Website tĩnh GitHub Pages chỉ kiểm tra phiên bản <code>snapshot.json</code> mới nhất đã được xuất bản. Không nhúng GitHub PAT hoặc API Key vào JavaScript phía client. Để kích hoạt máy chủ thu thập lại ngay, chạy workflow <i>Cập nhật dữ liệu tự động trong phiên</i> trên GitHub Actions.</p>
+    <p class="note" style="margin-top:0"><b>Hai nút cập nhật:</b> <code>🔄 Kiểm tra dữ liệu</code> kiểm tra file <code>snapshot.json</code> mới nhất đã xuất bản. <code>⚡ Cập nhật máy chủ</code> mở GitHub Actions để bạn bấm <i>Run workflow</i> thu thập dữ liệu mới ngay (an toàn, không nhúng token/PAT vào JavaScript phía client).</p>
+    <p style="margin:0 0 10px 0"><a class="btn-refresh btn-trigger" href="https://github.com/vnidata/DuDu-Trading/actions/workflows/update-data.yml" target="_blank" rel="noopener">⚡ Mở GitHub Actions → Run workflow</a></p>
     <h4 style="margin:10px 0 6px 0; font-size:13px">5 lần snapshot gần nhất</h4>
     <div class="table-scroll sm">
       <table class="data"><thead><tr><th>Thời điểm (UTC+7)</th><th>Bar</th><th>VN-Index</th><th>Phiên</th></tr></thead>

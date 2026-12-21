@@ -397,6 +397,22 @@ html[data-theme="light"] .live-status-pill.state-stale { color: #c2410c; }
   opacity: 0.5;
   cursor: not-allowed;
 }
+a.btn-trigger {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(47, 129, 247, 0.14);
+  border-color: rgba(47, 129, 247, 0.45);
+  color: var(--accent);
+  font-weight: 600;
+}
+a.btn-trigger:hover {
+  background: rgba(47, 129, 247, 0.24);
+  color: var(--accent);
+  text-decoration: none;
+  transform: none;
+}
 .time-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
