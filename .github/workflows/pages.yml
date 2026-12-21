@@ -7,7 +7,7 @@ on:
       - "site/**"
       - ".github/workflows/pages.yml"
   workflow_run:
-    workflows: ["Cập nhật dữ liệu tự động 5 phút"]
+    workflows: ["Cập nhật dữ liệu tự động trong phiên"]
     types:
       - completed
   workflow_dispatch:

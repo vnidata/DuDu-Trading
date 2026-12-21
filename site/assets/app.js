@@ -381,7 +381,7 @@ async function refreshSnapshotData(opts = {}) {
 
     state.snapshot = snap;
     if (Array.isArray(hist)) state.snapHistory = hist;
-    if (meta) {
+    if (meta && meta.data && meta.app) {
       state.meta = meta;
       fillHeader();
     }
@@ -564,7 +564,7 @@ function renderSnapshot() {
   el("snapNote").innerHTML =
     `Phiên <b>${esc(s.bar_date)}</b> · ảnh chụp lúc ${esc(s.as_of.slice(0, 16).replace("T", " "))} · ` +
     `${fmtPct(s.liquidity.adv_pass_share, 0)} số mã đạt ngưỡng thanh khoản · ` +
-    `${fmtInt(s.signals.n_above_upper)} mã đang trên đỉnh ${state.meta ? state.meta.config.strategy.entry_window : 55} phiên · ` +
+    `${fmtInt(s.signals.n_above_upper)} mã đang trên đỉnh ${state.meta?.config?.strategy?.entry_window ?? 55} phiên · ` +
     `${fmtInt(s.signals.n_regime_bull)} mã có chỉ số chung trên SMA200. ` +
     `Số liệu phiên được làm mới 6 lần mỗi ngày giao dịch: 09:45, 10:00, 11:30, 13:30, 14:00, 15:00.`;
 
@@ -627,7 +627,7 @@ function renderSnapTables(s) {
         .join("")
     : '<tr><td colspan="6" class="faint">Không có mã nào thoả đồng thời điều kiện phá đỉnh, thanh khoản và xu hướng thị trường.</td></tr>';
   el("snapEntryNote").textContent =
-    `Điều kiện: giá đóng cửa vượt đỉnh ${state.meta ? state.meta.config.strategy.entry_window : 55} phiên, không nằm tại giá trần, ` +
+    `Điều kiện: giá đóng cửa vượt đỉnh ${state.meta?.config?.strategy?.entry_window ?? 55} phiên, không nằm tại giá trần, ` +
     `ADV20 ≥ ${fmtNum(s.liquidity.adv_min_bn, 0)} tỷ và chỉ số chung trên SMA200. Cột "Unit" là khối lượng một Unit theo công thức engine.`;
 }
 
@@ -640,7 +640,7 @@ function fillHeader() {
   if (m.data.date_end >= "2025-01-01") {
     el("metaRange").textContent += " · Kết quả cũ có kỳ dữ liệu giao với holdout, chưa kiểm định lại";
   }
-  el("metaUpdated").textContent = (m.generated_at || "").slice(0, 16).replace("T", " ");
+  el("metaUpdated").textContent = formatVnDateTime(m.meta_refreshed_at || m.generated_at);
   el("footerText").innerHTML =
     `DuDu-Trading v${m.app.version} · <a href="${m.app.repo_url}" target="_blank" rel="noopener">mã nguồn trên GitHub</a> · ` +
     `dữ liệu ${esc(m.data.source)} · ${esc(m.data.n_symbols)} mã × ${fmtInt(m.data.n_sessions)} phiên · ` +
