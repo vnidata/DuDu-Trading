@@ -49,10 +49,12 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Khôi phục cache dữ liệu OHLCV
+      - name: Khôi phục cache dữ liệu OHLCV (data/raw + data/cache)
         uses: actions/cache@v4
         with:
-          path: data/cache
+          path: |
+            data/raw
+            data/cache
           key: dudu-ohlcv-cache-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
             dudu-ohlcv-cache-${{ runner.os }}-

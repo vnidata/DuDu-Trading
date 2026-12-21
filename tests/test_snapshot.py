@@ -223,3 +223,73 @@ def test_cache_policy_max_age_minutes(tmp_path: Path):
 
 def test_vn_tz_offset_is_seven_hours():
     assert VN_TZ.utcoffset(None) == timedelta(hours=7)
+
+
+def test_no_fabricated_market_time_for_daily_bars():
+    frames = {"S0": synthetic_symbol(n=300, seed=5)}
+    b = make_bank(frames)
+    snap = build_snapshot(b, SnapshotContext(), now=vn(2026, 12, 21, 10, 10))
+    assert snap["data_resolution"] == "daily_date_only"
+    # Không được tự gán 15:00:00 hay giờ hệ thống
+    assert snap["market_data_at"] == snap["bar_date"]
+    assert "T" not in snap["market_data_at"]
+    assert snap["data_latency_seconds"] is None
+    # Phiên sáng đang mở nhưng dữ liệu thuộc 2019 -> bắt buộc 'stale', không được 'live'
+    assert snap["data_status"] == "stale"
+
+
+def test_intraday_live_meta_and_latency():
+    frames = {"S0": synthetic_symbol(n=300, seed=6)}
+    b = make_bank(frames)
+    bar_date = pd.Timestamp(b.panel.dates[-1]).date()
+    now = datetime(bar_date.year, bar_date.month, bar_date.day, 10, 10, 30, tzinfo=VN_TZ)
+    trade_time = datetime(bar_date.year, bar_date.month, bar_date.day, 10, 9, 48, tzinfo=VN_TZ).isoformat(timespec="seconds")
+    snap = build_snapshot(
+        b,
+        SnapshotContext(),
+        now=now,
+        live_meta={"market_data_at": trade_time, "data_resolution": "intraday_1m", "benchmark_vn30": {"close": 1730.5}},
+    )
+    assert snap["data_resolution"] == "intraday_1m"
+    assert snap["market_data_at"] == trade_time
+    assert snap["data_latency_seconds"] == 42
+    assert snap["benchmark_vn30"]["close"] == 1730.5
+    assert snap["data_status"] == "live" if now.weekday() < 5 else "closed"
+
+    # Nếu trễ > 15 phút -> bắt buộc 'stale'
+    late_now = datetime(bar_date.year, bar_date.month, bar_date.day, 10, 30, 0, tzinfo=VN_TZ)
+    snap_late = build_snapshot(
+        b,
+        SnapshotContext(),
+        now=late_now,
+        live_meta={"market_data_at": trade_time, "data_resolution": "intraday_1m"},
+    )
+    if late_now.weekday() < 5:
+        assert snap_late["data_status"] == "stale"
+
+
+def test_partial_coverage_tracking():
+    f1 = synthetic_symbol(n=300, seed=1)
+    f2 = synthetic_symbol(n=295, seed=2)
+    b = make_bank({"FRESH": f1, "OLD": f2})
+    bar_date = pd.Timestamp(b.panel.dates[-1]).date()
+    now = datetime(bar_date.year, bar_date.month, bar_date.day, 10, 0, tzinfo=VN_TZ)
+    snap = build_snapshot(b, SnapshotContext(), now=now)
+    cov = snap["coverage"]
+    assert cov["total_symbols"] == 2
+    assert cov["fresh_today_count"] == 1
+    assert cov["behind_latest_bar_count"] == 1
+
+
+def test_trading_day_and_schedule_boundaries():
+    from dudu.snapshot import is_trading_day, next_scheduled_update, should_run_intraday
+
+    assert is_trading_day(vn(2026, 12, 21, 10, 0)) is True
+    assert is_trading_day(vn(2026, 12, 19, 10, 0)) is False  # Thứ Bảy
+    assert is_trading_day(vn(2026, 9, 2, 10, 0)) is False    # Quốc khánh
+    assert should_run_intraday(vn(2026, 12, 21, 9, 42)) is True
+    assert should_run_intraday(vn(2026, 12, 21, 12, 0)) is False
+    assert should_run_intraday(vn(2026, 9, 2, 10, 0)) is False
+    assert next_scheduled_update(vn(2026, 12, 21, 9, 42)).strftime("%H:%M") == "09:45"
+    assert next_scheduled_update(vn(2026, 12, 21, 12, 0)).strftime("%H:%M") == "13:00"
+    assert next_scheduled_update(vn(2026, 9, 2, 10, 0)).strftime("%Y-%m-%d %H:%M") == "2026-09-03 09:00"

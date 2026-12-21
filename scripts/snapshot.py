@@ -49,6 +49,7 @@ from dudu.snapshot import (
     SnapshotContext,
     append_history,
     build_snapshot,
+    fetch_vndirect_intraday_quote,
     history_entry,
     session_of,
     should_run_intraday,
@@ -136,12 +137,43 @@ def main() -> int:
     if manifest_path.exists():
         dataset_generated_at = read_json(manifest_path).get("generated_at")
 
+    # Thu thập timestamp intraday 1 phút thật (VNINDEX, VN30) khi chạy online — không tự suy diễn giờ:phút:giây
+    live_meta: dict = {}
+    if not args.offline:
+        try:
+            vni_q = fetch_vndirect_intraday_quote("VNINDEX")
+            vn30_q = fetch_vndirect_intraday_quote("VN30")
+            if vni_q and vni_q.get("trade_time"):
+                live_meta["market_data_at"] = vni_q["trade_time"]
+                live_meta["data_resolution"] = "intraday_1m"
+                live_meta["source_name"] = "VNDirect DChart 1m + Vnstock/VCI"
+            if vn30_q:
+                live_meta["benchmark_vn30"] = {
+                    "symbol": "VN30",
+                    "close": round(vn30_q["close"], 2),
+                    "prev_close": round(vn30_q["prev_close"], 2) if vn30_q.get("prev_close") else None,
+                    "change_pct": vn30_q.get("change_pct"),
+                    "volume": vn30_q.get("volume"),
+                    "trade_time": vn30_q.get("trade_time"),
+                }
+            # Lấy trade_time thật cho 10 mã thanh khoản/đối chiếu chính
+            sym_times: dict[str, str] = {}
+            for s in ("FPT", "HPG", "SSI", "VCB", "VIC", "MWG", "VND", "MBB", "TCB", "VHM"):
+                sq = fetch_vndirect_intraday_quote(s, timeout=4.0)
+                if sq and sq.get("trade_time"):
+                    sym_times[s] = sq["trade_time"]
+            if sym_times:
+                live_meta["symbol_times"] = sym_times
+        except Exception as exc:
+            log.warning("Không lấy được metadata intraday 1m: %s", exc)
+
     snap = build_snapshot(
         bank,
         SnapshotContext(universe_group=args.group, benchmark=args.symbol),
         now=now,
         bench_close=ctx["bench_close"],
         dataset_generated_at=dataset_generated_at,
+        live_meta=live_meta,
     )
     snap["runtime_seconds"] = round(time.time() - t0, 1)
     write_json(snap, SITE_DATA_DIR / "snapshot.json")

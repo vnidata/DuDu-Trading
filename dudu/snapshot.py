@@ -219,12 +219,55 @@ def _finite(x: Any) -> float | None:
     return None if (v is None or not np.isfinite(v)) else float(v)
 
 
+def fetch_vndirect_intraday_quote(symbol: str, timeout: float = 6.0) -> dict[str, Any] | None:
+    """Lấy timestamp giao dịch 1 phút và giá mới nhất từ VNDirect DChart (không cần auth)."""
+    import json
+    import urllib.request
+
+    now_ts = int(datetime.now(tz=VN_TZ).timestamp())
+    from_ts = now_ts - 86400 * 3
+    sym = "VNINDEX" if symbol.upper() in ("VN-INDEX", "VNINDEX", "^VNINDEX") else symbol.upper()
+    url_1m = f"https://dchart-api.vndirect.com.vn/dchart/history?resolution=1&symbol={sym}&from={from_ts}&to={now_ts}"
+    req = urllib.request.Request(url_1m, headers={"User-Agent": "Mozilla/5.0 (compatible; DuDu-Trading/1.0)"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            d1 = json.loads(resp.read().decode("utf-8"))
+        ts_list = d1.get("t") or []
+        c_list = d1.get("c") or []
+        if not ts_list or not c_list:
+            return None
+        trade_dt = datetime.fromtimestamp(int(ts_list[-1]), tz=VN_TZ)
+        out: dict[str, Any] = {
+            "symbol": sym,
+            "close": float(c_list[-1]),
+            "trade_time": trade_dt.isoformat(timespec="seconds"),
+            "trade_date": trade_dt.date().isoformat(),
+            "resolution": "intraday_1m",
+        }
+        # Bổ sung prev_close và volume ngày từ resolution=D nếu cần
+        url_d = f"https://dchart-api.vndirect.com.vn/dchart/history?resolution=D&symbol={sym}&from={now_ts - 86400 * 10}&to={now_ts}"
+        req_d = urllib.request.Request(url_d, headers={"User-Agent": "Mozilla/5.0 (compatible; DuDu-Trading/1.0)"})
+        with urllib.request.urlopen(req_d, timeout=timeout) as resp_d:
+            dd = json.loads(resp_d.read().decode("utf-8"))
+        cd = dd.get("c") or []
+        vd = dd.get("v") or []
+        if len(cd) >= 2:
+            out["prev_close"] = float(cd[-2])
+            out["change_pct"] = round(out["close"] / out["prev_close"] - 1.0, 5) if out["prev_close"] > 0 else 0.0
+        if vd:
+            out["volume"] = int(vd[-1])
+        return out
+    except Exception:
+        return None
+
+
 def build_snapshot(
     bank: FeatureBank,
     ctx: SnapshotContext | None = None,
     now: datetime | None = None,
     bench_close: np.ndarray | None = None,
     dataset_generated_at: str | None = None,
+    live_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Dựng ảnh chụp thị trường từ FeatureBank tại phiên cuối cùng của dữ liệu."""
     ctx = ctx or SnapshotContext()
@@ -261,11 +304,26 @@ def build_snapshot(
         "false_breakout": 0,
         "weak": 0,
     }
+    sym_live_map = (live_meta or {}).get("symbol_times") or {}
+    sym_dates_fresh = 0
+    sym_dates_stale = 0
+    today_iso = now.astimezone(VN_TZ).date().isoformat()
+    bar_date_iso = str(bar_date.date())
     for j, sym in enumerate(panel.symbols):
         c = _finite(close[j])
         pc = _finite(prev_close[j])
         if c is None or c <= 0:
             continue
+        # Tìm ngày bar thực tế gần nhất (dùng panel.listed để tránh giá trị ffill ảo!)
+        if hasattr(panel, "listed") and panel.listed.shape == panel.close.shape:
+            col_valid = np.flatnonzero(panel.listed[:, j])
+        else:
+            col_valid = np.flatnonzero(np.isfinite(panel.close[:, j]) & (panel.close[:, j] > 0))
+        sym_bar_date = str(pd.Timestamp(panel.dates[int(col_valid[-1])]).date()) if col_valid.size else bar_date_iso
+        if sym_bar_date >= today_iso:
+            sym_dates_fresh += 1
+        elif sym_bar_date < bar_date_iso:
+            sym_dates_stale += 1
         chg = (c / pc - 1.0) if (pc and pc > 0) else 0.0
         u = _finite(upper[j])
         pu = _finite(prev_upper[j])
@@ -319,6 +377,8 @@ def build_snapshot(
                 "above_upper": breakout,
                 "phase": phase_key,
                 "phase_label": phase_label,
+                "bar_date": sym_bar_date,
+                "trade_time": sym_live_map.get(sym),
                 "market_regime_bull": bool(regime[j]),
                 # Định cỡ Unit theo đúng công thức engine dùng
                 "unit_shares": int(_unit_shares(c, a, ctx) or 0),
@@ -394,18 +454,52 @@ def build_snapshot(
     except Exception as exc:
         pass
 
-    market_data_at = (
-        f"{bar_date.date().isoformat()}T15:00:00+07:00"
-        if is_final
-        else now.astimezone(VN_TZ).isoformat(timespec="seconds")
-    )
+    # Tuyệt đối không tự suy diễn giờ:phút:giây khi nguồn chỉ trả về ngày giao dịch!
+    lm = live_meta or {}
+    real_market_time = lm.get("market_data_at")
+    data_resolution = lm.get("data_resolution") or ("intraday_1m" if real_market_time else "daily_date_only")
+    market_data_at = real_market_time if real_market_time else bar_date_iso
     pipeline_updated_at = now.astimezone(VN_TZ).isoformat(timespec="seconds")
     next_update_at = next_scheduled_update(now).isoformat(timespec="seconds")
+    data_latency_seconds: int | None = None
+    if real_market_time:
+        try:
+            mt_dt = datetime.fromisoformat(str(real_market_time))
+            data_latency_seconds = max(0, int((now.astimezone(VN_TZ) - mt_dt.astimezone(VN_TZ)).total_seconds()))
+        except Exception:
+            data_latency_seconds = None
+
+    # Phân định trạng thái chính xác 5 mức (không bao giờ trả 'live' khi dữ liệu cũ hoặc thiếu mã!)
+    min_fresh_required = max(1, int(0.8 * len(rows))) if rows else 1
+    if not is_trading_day(now) or sess in ("pre_open", "lunch", "closed", "holiday"):
+        data_status = "closed"
+    elif not has_new_session:
+        data_status = "stale"
+    elif sym_dates_fresh < min_fresh_required:
+        data_status = "partial"
+    elif data_latency_seconds is not None and data_latency_seconds > 15 * 60:
+        data_status = "stale"
+    elif has_new_session and not is_final:
+        data_status = "live"
+    else:
+        data_status = "stale"
+
+    sym_dates = sorted({r["bar_date"] for r in rows if r.get("bar_date")})
+    coverage = {
+        "total_symbols": len(rows),
+        "fresh_today_count": sym_dates_fresh,
+        "behind_latest_bar_count": sym_dates_stale,
+        "earliest_bar_date": sym_dates[0] if sym_dates else bar_date_iso,
+        "latest_bar_date": sym_dates[-1] if sym_dates else bar_date_iso,
+        "source_name": lm.get("source_name") or "Vnstock / VNDirect DChart",
+    }
 
     return {
         "as_of": now.isoformat(timespec="seconds"),
         "as_of_utc": utc_now_iso(),
         "market_data_at": market_data_at,
+        "data_resolution": data_resolution,
+        "data_latency_seconds": data_latency_seconds,
         "pipeline_updated_at": pipeline_updated_at,
         "next_update_at": next_update_at,
         "session": sess,
@@ -413,18 +507,20 @@ def build_snapshot(
         "checkpoint": nearest_checkpoint(now),
         "checkpoints": list(SNAPSHOT_CHECKPOINTS),
         "is_trading_day": is_trading_day(now),
-        "data_status": "live" if (has_new_session and not is_final and sess in ("morning", "afternoon", "atc")) else ("eod" if is_final else "stale"),
-        "data_type": "market_live" if not is_final else "market_eod",
+        "data_status": data_status,
+        "data_type": "market_live" if (data_status == "live" and not is_final) else "market_eod",
         "holdout_lock_from": "2025-01-01",
-        "bar_date": str(bar_date.date()),
+        "bar_date": bar_date_iso,
         "has_new_session": has_new_session,
         "is_final": is_final,
         "dataset_generated_at": dataset_generated_at,
         "universe_group": ctx.universe_group,
         "n_symbols": len(rows),
+        "coverage": coverage,
         "phase_summary": phase_counts,
         "research_context": RESEARCH_CONTEXT_P2_P13,
         "benchmark": bench_info,
+        "benchmark_vn30": lm.get("benchmark_vn30"),
         "breadth": {
             "up": int((changes > 0).sum()),
             "down": int((changes < 0).sum()),

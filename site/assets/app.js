@@ -174,7 +174,7 @@ async function boot() {
 
 /* ------------------------------ LIVE POLLING & ĐỒNG BỘ THỜI GIAN THỰC ------------------------------ */
 const MANUAL_REFRESH_COOLDOWN_MS = 10000; // Chống nhấn liên tục gây quá tải (10 giây)
-const STALE_THRESHOLD_MINUTES = 20; // Quá 20 phút trong phiên -> cảnh báo vàng (chậm)
+const STALE_THRESHOLD_MINUTES = 15; // Ngưỡng trễ dựa trên chu kỳ 10 phút + độ trễ nguồn (~5 phút)
 const VN_HOLIDAYS_SET = new Set([
   // 2025
   "2025-01-01", "2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30", "2025-01-31",
@@ -189,6 +189,7 @@ const VN_HOLIDAYS_SET = new Set([
 let isRefreshing = false;
 let liveFetchError = null;
 let lastManualRefreshMs = 0;
+let lastCheckedAtIso = null;
 let pollingTimer = null;
 let lastTargetKey = null;
 let toastTimer = null;
@@ -211,17 +212,24 @@ function isVnTradingDay(vnDate) {
   return day !== 0 && day !== 6 && !VN_HOLIDAYS_SET.has(isoDateKey(vnDate));
 }
 
-function formatVnDateTime(isoStr) {
+function formatVnDateTime(isoStr, withSeconds = false) {
   if (!isoStr) return "—";
-  const ms = Date.parse(isoStr);
-  if (Number.isNaN(ms)) return String(isoStr).slice(0, 16).replace("T", " ");
+  const raw = String(isoStr).trim();
+  // Nếu nguồn chỉ cung cấp ngày (YYYY-MM-DD), tuyệt đối không tự suy diễn giờ:phút:giây!
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const [y, mo, d] = raw.split("-");
+    return `${d}/${mo}/${y} (chỉ có ngày)`;
+  }
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return raw.slice(0, 16).replace("T", " ");
   const vn = new Date(ms + 7 * 3600000);
   const y = vn.getUTCFullYear();
   const mo = String(vn.getUTCMonth() + 1).padStart(2, "0");
   const d = String(vn.getUTCDate()).padStart(2, "0");
   const h = String(vn.getUTCHours()).padStart(2, "0");
   const mi = String(vn.getUTCMinutes()).padStart(2, "0");
-  return `${h}:${mi} · ${d}/${mo}/${y}`;
+  const sec = String(vn.getUTCSeconds()).padStart(2, "0");
+  return withSeconds ? `${h}:${mi}:${sec} · ${d}/${mo}/${y}` : `${h}:${mi} · ${d}/${mo}/${y}`;
 }
 
 function formatVnWallDate(vnDate) {
@@ -310,32 +318,103 @@ function snapshotVersionKey(snap) {
   return [snap.bar_date || "", snap.as_of || "", snap.pipeline_updated_at || snap.as_of_utc || ""].join("|");
 }
 
-function renderTimestampStrip() {
+function formatLatency(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(sec)) return "—";
+  if (sec < 60) return `${Math.round(sec)} giây`;
+  if (sec < 3600) return `${Math.round(sec / 60)} phút`;
+  const h = sec / 3600;
+  return h < 48 ? `${h.toFixed(1)} giờ` : `${Math.round(h / 24)} ngày`;
+}
+
+function isSnapshotFromOlderSession(snap, vnNow) {
+  if (!snap || !snap.bar_date) return true;
+  const todayIso = isoDateKey(vnNow);
+  return snap.bar_date < todayIso;
+}
+
+function renderTimestampStrip(cdStrOverride = null) {
   const s = state.snapshot;
   const tsMarket = el("tsMarketData");
   const tsPipe = el("tsPipelineUpdated");
+  const tsChecked = el("tsLastChecked");
+  const tsLatency = el("tsDataLatency");
   const tsNext = el("tsNextUpdate");
+  const tsCd = el("tsCountdown");
   const vnNow = getVietnamNow();
   const nextDt = getNextScheduledUpdate(vnNow);
+  const sess = getMarketSessionInfo(vnNow);
 
   if (tsMarket) {
     if (s && s.market_data_at) {
-      tsMarket.textContent = formatVnDateTime(s.market_data_at) + (s.is_final ? " (chốt)" : "");
+      tsMarket.textContent = formatVnDateTime(s.market_data_at, s.data_resolution === "intraday_1m");
     } else if (s && s.bar_date) {
-      tsMarket.textContent = s.is_final
-        ? `15:00 · ${s.bar_date.split("-").reverse().join("/")} (chốt)`
-        : formatVnDateTime(s.as_of);
+      // Không tự suy diễn 15:00:00 khi nguồn cũ chưa có timestamp 1m!
+      tsMarket.textContent = formatVnDateTime(s.bar_date);
     } else {
       tsMarket.textContent = "—";
     }
   }
   if (tsPipe) {
     const pSrc = s ? (s.pipeline_updated_at || s.as_of_utc || s.as_of) : null;
-    tsPipe.textContent = pSrc ? formatVnDateTime(pSrc) : "—";
+    tsPipe.textContent = pSrc ? formatVnDateTime(pSrc, true) : "—";
+  }
+  if (tsChecked) {
+    tsChecked.textContent = lastCheckedAtIso ? formatVnDateTime(lastCheckedAtIso, true) : "Chưa kiểm tra";
+  }
+  if (tsLatency) {
+    if (s && typeof s.data_latency_seconds === "number") {
+      tsLatency.textContent = formatLatency(s.data_latency_seconds);
+      tsLatency.className = "tc-val " + (s.data_latency_seconds > STALE_THRESHOLD_MINUTES * 60 ? "neg" : "pos");
+    } else if (s && isSnapshotFromOlderSession(s, vnNow) && sess.isTrading) {
+      tsLatency.textContent = `Phiên cũ (${s.bar_date})`;
+      tsLatency.className = "tc-val neg";
+    } else if (s && s.data_resolution === "daily_date_only") {
+      tsLatency.textContent = "Chỉ ngày (1D)";
+      tsLatency.className = "tc-val warn";
+    } else {
+      tsLatency.textContent = "—";
+      tsLatency.className = "tc-val";
+    }
   }
   if (tsNext) {
     tsNext.textContent = formatVnWallDate(nextDt);
   }
+  if (tsCd) {
+    const remSec = Math.max(0, Math.round((nextDt.getTime() - vnNow.getTime()) / 1000));
+    const fallback = remSec >= 3600
+      ? `${Math.floor(remSec / 3600)}g${String(Math.floor((remSec % 3600) / 60)).padStart(2, "0")}`
+      : `${String(Math.floor(remSec / 60)).padStart(2, "0")}:${String(remSec % 60).padStart(2, "0")}`;
+    tsCd.textContent = cdStrOverride || fallback;
+  }
+}
+
+function openLiveDetailModal() {
+  const modal = el("liveDetailModal");
+  const body = el("liveDetailBody");
+  if (!modal || !body) return;
+  const s = state.snapshot;
+  const vnNow = getVietnamNow();
+  const sess = getMarketSessionInfo(vnNow);
+  const cov = s && s.coverage ? s.coverage : null;
+  const vn30 = s && s.benchmark_vn30 ? s.benchmark_vn30 : null;
+  const hist = Array.isArray(state.snapHistory) ? state.snapHistory.slice(-5).reverse() : [];
+  body.innerHTML = `
+    <div class="diagnosis-grid" style="margin-bottom:12px">
+      <div class="diagnosis-box"><div class="lbl">Phiên hiện tại</div><div class="val">${esc(sess.badge)}</div></div>
+      <div class="diagnosis-box"><div class="lbl">Độ phân giải</div><div class="val">${esc(s?.data_resolution === "intraday_1m" ? "Intraday 1 phút" : "Cuối ngày (1D)")}</div></div>
+      <div class="diagnosis-box"><div class="lbl">Nguồn dữ liệu</div><div class="val" style="font-size:12px">${esc(cov?.source_name || "Vnstock / VNDirect DChart")}</div></div>
+      <div class="diagnosis-box"><div class="lbl">Bao phủ mã</div><div class="val">${cov ? `${cov.fresh_today_count}/${cov.total_symbols} hôm nay` : (s?.n_symbols || "—") + " mã"}</div></div>
+      ${vn30 ? `<div class="diagnosis-box"><div class="lbl">VN30</div><div class="val">${fmtNum(vn30.close, 2)} (${fmtPct(vn30.change_pct, 2)})</div></div>` : ""}
+      <div class="diagnosis-box"><div class="lbl">HoldoutLock</div><div class="val">${esc(s?.holdout_lock_from || "2025-01-01")}</div></div>
+    </div>
+    <p class="note" style="margin-top:0"><b>Kiến trúc nút "Kiểm tra dữ liệu":</b> Website tĩnh GitHub Pages chỉ kiểm tra phiên bản <code>snapshot.json</code> mới nhất đã được xuất bản. Không nhúng GitHub PAT hoặc API Key vào JavaScript phía client. Để kích hoạt máy chủ thu thập lại ngay, chạy workflow <i>Cập nhật dữ liệu tự động trong phiên</i> trên GitHub Actions.</p>
+    <h4 style="margin:10px 0 6px 0; font-size:13px">5 lần snapshot gần nhất</h4>
+    <div class="table-scroll sm">
+      <table class="data"><thead><tr><th>Thời điểm (UTC+7)</th><th>Bar</th><th>VN-Index</th><th>Phiên</th></tr></thead>
+      <tbody>${hist.map((h) => `<tr><td class="mono">${esc(formatVnDateTime(h.as_of, true))}</td><td class="mono">${esc(h.bar_date || "—")}</td><td class="mono">${h.vnindex != null ? fmtNum(h.vnindex, 2) : "—"}</td><td>${esc(h.session_label || h.session || "—")}</td></tr>`).join("") || '<tr><td colspan="4" class="faint">Chưa có lịch sử</td></tr>'}</tbody>
+      </table>
+    </div>`;
+  modal.style.display = "flex";
 }
 
 async function refreshSnapshotData(opts = {}) {
@@ -368,10 +447,11 @@ async function refreshSnapshotData(opts = {}) {
       loadJSON("data/snapshot_history.json" + bust),
       loadJSON("data/meta.json" + bust).catch(() => null),
     ]);
+    lastCheckedAtIso = new Date().toISOString();
 
     if (!snap || !snap.as_of) {
       liveFetchError = "Không tải được dữ liệu snapshot từ máy chủ";
-      if (manual) showRefreshToast("Cập nhật thất bại: không nhận được dữ liệu hợp lệ từ máy chủ.", "error");
+      if (manual) showRefreshToast("Cập nhật thất bại, vui lòng thử lại.", "error");
       return;
     }
 
@@ -392,15 +472,20 @@ async function refreshSnapshotData(opts = {}) {
     renderAdvisors();
     renderTimestampStrip();
 
+    const vnNow = getVietnamNow();
+    const sess = getMarketSessionInfo(vnNow);
+    const staleInSession = sess.isTrading && isSnapshotFromOlderSession(snap, vnNow);
     if (hasNewData) {
-      showRefreshToast(`Đã cập nhật dữ liệu mới (phiên ${snap.bar_date || "—"}, lúc ${formatVnDateTime(snap.pipeline_updated_at || snap.as_of)}).`, "ok");
+      showRefreshToast(`Đã nhận dữ liệu thị trường mới (phiên ${snap.bar_date || "—"}).`, "ok");
+    } else if (staleInSession) {
+      showRefreshToast(`Dữ liệu đang bị trễ (vẫn ở phiên ${snap.bar_date || "—"}).`, "warn");
     } else if (manual) {
-      showRefreshToast(`Chưa có dữ liệu mới từ máy chủ (dữ liệu hiện tại: ${formatVnDateTime(snap.as_of)}).`, "warn");
+      showRefreshToast(`Dữ liệu hiện tại là phiên bản mới nhất đã xuất bản (${snap.bar_date || "—"}).`, "warn");
     }
   } catch (err) {
     liveFetchError = err ? String(err.message || err) : "Lỗi kết nối mạng";
     console.warn("Lỗi refresh snapshot:", err);
-    if (manual) showRefreshToast("Cập nhật thất bại do mất kết nối hoặc lỗi API.", "error");
+    if (manual) showRefreshToast("Cập nhật thất bại, vui lòng thử lại.", "error");
   } finally {
     isRefreshing = false;
     if (btn) {
@@ -440,28 +525,43 @@ function updateCountdownDisplay() {
   let stateClass = "state-closed";
   let label = sess.label;
   let tooltip = sess.note;
+  const oldSession = isSnapshotFromOlderSession(state.snapshot, vnNow);
+  const latencySec = (state.snapshot && typeof state.snapshot.data_latency_seconds === "number")
+    ? state.snapshot.data_latency_seconds
+    : NaN;
 
   if (isRefreshing) {
     stateClass = "state-loading";
-    label = "Đang tải";
-    tooltip = "Đang kiểm tra và tải dữ liệu mới từ máy chủ…";
+    label = "Đang cập nhật";
+    tooltip = "Đang kiểm tra dữ liệu mới nhất đã xuất bản…";
   } else if (liveFetchError) {
     stateClass = "state-error";
-    label = "Lỗi mạng";
+    label = "Lỗi";
     tooltip = `${liveFetchError}. Nhấn 🔄 để thử lại.`;
   } else if (sess.isTrading) {
-    if (Number.isFinite(snapAgeMin) && snapAgeMin > STALE_THRESHOLD_MINUTES) {
+    // Tuyệt đối không hiển thị LIVE xanh chỉ vì đồng hồ đang chạy hoặc chỉ cập nhật vài mã!
+    const partialCov = state.snapshot?.data_status === "partial"
+      || (state.snapshot?.coverage && state.snapshot.coverage.total_symbols > 0
+          && state.snapshot.coverage.fresh_today_count < Math.ceil(0.8 * state.snapshot.coverage.total_symbols));
+    const tooOld = oldSession
+      || (Number.isFinite(latencySec) && latencySec > STALE_THRESHOLD_MINUTES * 60)
+      || (Number.isFinite(snapAgeMin) && snapAgeMin > STALE_THRESHOLD_MINUTES);
+    if (tooOld || partialCov) {
       stateClass = "state-stale";
-      label = "Chậm";
-      tooltip = `Dữ liệu cách đây ${Math.round(snapAgeMin)} phút. Tự kiểm tra lại sau ${cdStr}.`;
+      label = partialCov && !oldSession ? "Dữ liệu thiếu" : "Dữ liệu trễ";
+      tooltip = oldSession
+        ? `Dữ liệu vẫn thuộc phiên cũ (${state.snapshot?.bar_date || "—"}). Nhấn để xem chi tiết.`
+        : partialCov
+          ? `Mới cập nhật ${state.snapshot?.coverage?.fresh_today_count || 0}/${state.snapshot?.coverage?.total_symbols || 0} mã hôm nay. Nhấn để xem chi tiết.`
+          : `Dữ liệu trễ hơn ${STALE_THRESHOLD_MINUTES} phút. Nhấn để xem chi tiết.`;
     } else {
       stateClass = "state-live";
-      label = sess.label;
-      tooltip = `${sess.note} · Cập nhật tiếp theo sau ${cdStr}.`;
+      label = "LIVE";
+      tooltip = `${sess.note} · Dữ liệu còn mới. Nhấn để xem chi tiết.`;
     }
   } else {
     stateClass = sess.session === "lunch" ? "state-loading" : "state-closed";
-    label = sess.label;
+    label = sess.session === "lunch" ? "Nghỉ trưa" : "Đóng cửa";
     tooltip = `${sess.note} · Mốc kế tiếp: ${formatVnWallDate(nextDt)} (UTC+7).`;
   }
 
@@ -472,19 +572,44 @@ function updateCountdownDisplay() {
   pill.title = tooltip;
   if (nextRef) {
     nextRef.textContent = sess.isTrading
-      ? `Cập nhật tiếp theo: ${cdStr}`
+      ? `Kiểm tra tiếp theo: ${cdStr}`
       : `Kế tiếp: ${formatVnWallDate(nextDt)}`;
   }
-  renderTimestampStrip();
+  renderTimestampStrip(cdStr);
 }
 
 function initLivePolling() {
   updateCountdownDisplay();
 
+  const pill = el("livePill");
+  if (pill) pill.addEventListener("click", openLiveDetailModal);
+  const closeLive = el("btnLiveDetailClose");
+  const liveModal = el("liveDetailModal");
+  if (closeLive && liveModal) {
+    closeLive.addEventListener("click", () => { liveModal.style.display = "none"; });
+    liveModal.addEventListener("click", (e) => { if (e.target === liveModal) liveModal.style.display = "none"; });
+  }
+
   const btn = el("btnManualRefresh");
   if (btn) {
     btn.addEventListener("click", () => {
       refreshSnapshotData({ manual: true });
+    });
+  }
+
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        const vnNow = getVietnamNow();
+        const curTargetKey = getNextScheduledUpdate(vnNow).getTime();
+        updateCountdownDisplay();
+        if (curTargetKey > lastTargetKey) {
+          lastTargetKey = curTargetKey;
+          if (getMarketSessionInfo(vnNow).isTrading) {
+            refreshSnapshotData({ manual: false });
+          }
+        }
+      }
     });
   }
 

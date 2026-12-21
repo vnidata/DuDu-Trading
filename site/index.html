@@ -23,13 +23,13 @@
       <span class="tag">Donchian Breakout (Turtle S2) × Genetic Algorithm — VN100</span>
     </div>
     <div class="top-meta" id="topMeta">
-      <span class="live-status-pill" id="livePill" title="Tự động đồng bộ mỗi 5 phút">
+      <button type="button" class="live-status-pill state-closed" id="livePill" title="Nhấn để xem chi tiết trạng thái nguồn dữ liệu">
         <span class="pulse-dot"></span>
-        <span id="liveStatusText">Live</span>
-        <b id="liveCountdown">05:00</b>
-      </span>
+        <span id="liveStatusText">Đóng cửa</span>
+        <b id="liveCountdown">--:--</b>
+      </button>
       <button id="btnThemeToggle" class="btn-icon" title="Chuyển chế độ sáng / tối" aria-label="Chuyển chế độ sáng tối">☀️</button>
-      <button id="btnManualRefresh" class="btn-refresh" title="Làm mới dữ liệu ngay" aria-label="Làm mới dữ liệu">🔄</button>
+      <button id="btnManualRefresh" class="btn-refresh" title="Kiểm tra dữ liệu mới nhất đã xuất bản trên GitHub Pages" aria-label="Kiểm tra dữ liệu">🔄 Kiểm tra dữ liệu</button>
       <span><b>Dữ liệu</b> <span id="metaSource">VNDirect · DChart</span></span>
       <span><b>Universe</b> <span id="metaUniverse">—</span></span>
       <span><b>Kỳ</b> <span id="metaRange">—</span></span>
@@ -75,7 +75,7 @@
           <span class="badge muted" id="snapNextRefresh">Cập nhật tiếp theo: —</span>
         </div>
       </div>
-      <div class="time-strip" id="timeStrip">
+      <div class="time-strip time-strip-v2" id="timeStrip">
         <div class="time-cell">
           <span class="tc-label">Dữ liệu thị trường đến</span>
           <b class="tc-val" id="tsMarketData">—</b>
@@ -85,8 +85,20 @@
           <b class="tc-val" id="tsPipelineUpdated">—</b>
         </div>
         <div class="time-cell">
-          <span class="tc-label">Cập nhật tiếp theo (UTC+7)</span>
+          <span class="tc-label">Kiểm tra lần cuối</span>
+          <b class="tc-val" id="tsLastChecked">—</b>
+        </div>
+        <div class="time-cell">
+          <span class="tc-label">Độ trễ dữ liệu</span>
+          <b class="tc-val" id="tsDataLatency">—</b>
+        </div>
+        <div class="time-cell">
+          <span class="tc-label">Cập nhật tiếp theo</span>
           <b class="tc-val" id="tsNextUpdate">—</b>
+        </div>
+        <div class="time-cell">
+          <span class="tc-label">Đếm ngược</span>
+          <b class="tc-val" id="tsCountdown">—</b>
         </div>
       </div>
       <div id="refreshToast" class="refresh-toast" style="display:none" role="status" aria-live="polite"></div>
@@ -638,6 +650,17 @@
 
   </div>
 </main>
+
+<!-- Modal Chi Tiết Trạng Thái Nguồn Dữ Liệu -->
+<div id="liveDetailModal" class="modal-overlay" style="display:none">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3>📡 Trạng thái Nguồn Dữ liệu &amp; Lịch sử Cập nhật</h3>
+      <button class="modal-close" id="btnLiveDetailClose" type="button">&times;</button>
+    </div>
+    <div class="modal-body" id="liveDetailBody"></div>
+  </div>
+</div>
 
 <!-- Modal Chẩn Đoán Sức Khỏe Cổ Phiếu 360 Độ -->
 <div id="stockDoctorModal" class="modal-overlay" style="display:none">
